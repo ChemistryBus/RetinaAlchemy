@@ -14,11 +14,11 @@
 
 set -e
 
-SRC="$(cd "$(dirname "$0")/.." && pwd)"
+SRC="$(cd "$(cd "$(dirname "$0")" && pwd)/.." && pwd)"
 DST="${1:-$SRC/RetinaAlchemy-public}"
 
 mkdir -p "$DST"
-rsync -a \
+rsync -a --delete --exclude '.git/' \
   --exclude '.git/' \
   --exclude 'build/' \
   --exclude '.DS_Store' \
