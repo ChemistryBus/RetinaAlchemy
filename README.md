@@ -1,0 +1,138 @@
+<p align="right"><a href="README.en.md"><img src="https://img.shields.io/badge/English-README-2f81f7?style=flat-square" alt="English"></a></p>
+
+<div align="center">
+
+<img src="docs/icon-128.png" width="96" alt="RetinaAlchemy">
+
+# RetinaAlchemy
+
+**让 macOS 在"非 4K 外接显示器"上开启真正的原生 HiDPI**
+
+<p>不糊 · 免 sudo · 不关 SIP · 零残留 · 免费开源 · 中英双语</p>
+<p><strong>v0.4.0 — 亮度控制 + 档位菜单对齐系统设置 + 多屏定点管理</strong></p>
+
+<p>
+  <a href="https://github.com/ChemistryBus/RetinaAlchemy/releases"><img src="https://img.shields.io/github/v/release/ChemistryBus/RetinaAlchemy?color=blue&cacheSeconds=300" alt="release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="MIT"></a>
+  <img src="https://img.shields.io/badge/macOS-13%2B-lightgrey" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-%20%7C%20Intel-blue" alt="Apple Silicon | Intel">
+</p>
+
+</div>
+
+---
+
+**一句话**：苹果对**所有外接显示器**的 HiDPI 支持都很吝啬——非 4K 屏完全不给，4K 屏也只给标准档。RetinaAlchemy 让 macOS 重新识别显示器，解锁**系统原生渲染管线**的全部 HiDPI 档位，并把它变成装完就不用管的事。
+
+## 它是什么
+
+不是虚拟屏，不是镜像缩放，也不改任何系统文件。它通过 IOKit 的 IOAVService 接口在运行时递交"虚拟 EDID"（内容就是**显示器自己的原始数据**，零伪造），macOS 随即把这块屏按高分屏对待——渲染走的是和 Retina 内建屏**完全相同的原生管线**。
+
+**它解决的核心痛点**：BetterDisplay 能给高分界面但靠镜像缩放（糊）；SwitchResX 官方文档自认在 Apple Silicon 上 HiDPI 仅限 4K 外接屏；老办法（EDID override 文件）在 Apple Silicon 上已被系统封死。RetinaAlchemy 是目前**唯一在所有外接屏上提供原生管线 HiDPI 管理**的免费开源方案——非 4K 屏解锁完整 HiDPI，4K 屏获得增值档位、亮度控制与自动化。
+
+**它不是什么**：不是虚拟镜像工具（不发糊但也不走镜像路线）；不能凭空创造档位表之外的分辨率（苹果 DCP 的档位算法黑盒，详见 FAQ）；不管理内建屏（Retina 屏本来就有完整 HiDPI）；不联网、不收集任何数据。
+
+## 功能
+
+- **一键解锁 HiDPI**：解锁前自动备份显示器 EDID，还原 = 重启或一键按钮，零残留
+- **后台自动值守**：开机、插线、睡眠唤醒后自动解锁并恢复你记住的档位（LaunchAgent，用户级，无 root）
+- **档位记忆**：按显示器序列号记住你选的档位，换线、换显示器互不干扰
+- **外接屏亮度控制**：VESA DDC/CI 标准（USB-C/DP 连接的显示器），滑条调节 + 唤醒自动恢复
+- **多屏定点管理**：多显示器环境逐屏注入、逐屏记忆，互不波及
+- **程序化自检与修复**：一键体检全部外接屏，发现问题自动修复
+- **双语界面**：中文 / English，可跟随系统或手动切换
+- **命令行工具**：`gen-edid`（EDID 解析/变体/亮度）、`force-edid`、`set-mode` 等全套诊断工具
+
+## 安装
+
+**方式一：下载（推荐）**
+
+前往 [Releases 页面](../../releases) 下载 `RetinaAlchemy-0.4.0.dmg`，打开后把 App 拖进「应用程序」文件夹。
+
+> 首次打开若提示"无法验证开发者"：右键点击 App → 打开（仅需一次）。
+
+**方式二：从源码构建**
+
+需要 macOS 13+ 和 Xcode Command Line Tools：
+
+```bash
+git clone https://github.com/ChemistryBus/RetinaAlchemy.git
+cd RetinaAlchemy
+make          # 菜单栏 App + 全套命令行工具，输出在 build/
+open build/RetinaAlchemy.app
+```
+
+## 30 秒开始
+
+1. 菜单栏出现显示器图标，点开面板
+2. 外接屏若显示"只有 1 倍像素档"，点 **「解锁 HiDPI」**（屏幕黑闪 1-2 秒属正常重新协商）
+3. 在 **「切换清晰度档位」** 里选你喜欢的档位——会自动记住
+4. 设置区打开 **「后台自动解锁」** 和 **「登录时自动启动」**——之后开机、插线全自动
+
+**还原一切**：面板点「还原显示器原始身份」，或直接重启。卸载 = 删 App + 删 `~/Library/Application Support/RetinaAlchemy/`。
+
+## 技术原理（讲人话版）
+
+1. macOS 判断"这块屏配不配 HiDPI"，依据是显示器开机自报的 **EDID**（显示器的身份证）
+2. Apple Silicon 的显示协商由 **DCP 协处理器**负责——往系统目录放 EDID override 文件的老办法在这里完全失效
+3. RetinaAlchemy 用 IOKit 的 `IOAVServiceSetVirtualEDIDMode` 递交"虚拟身份证"（显示器自己的原始数据），macOS 即解锁全部 HiDPI 档位，**渲染走原生管线**
+4. 注入只存在于内存——所以**开机自动重注入**是本工具的核心功能之一
+
+## 诚实的技术边界（我们踩过的坑，均已妥善处理）
+
+- macOS 默认隐藏 HiDPI 档位，枚举必须带 `kCGDisplayShowDuplicateLowResolutionModes` 选项
+- 离开"原生最高清档"数秒后，macOS 会重建档位表——应用会提示并自动恢复你的选择
+- 虚拟 EDID 的档位不能交给 macOS 自带的"记住分辨率"机制（重放时会被错认成 1x）——档位记忆由应用自己管理
+- **档位空档**：苹果的档位生成算法不为部分 16:10 面板生成全部中间档（如 1920×1200 面板的 1600×1000 档）——这是平台黑盒限制，同类工具同样受制。需要任意自定义尺寸时，可用 SwitchResX 创建一次，RetinaAlchemy 会**自动记住并管理它**
+- **亮度控制**：VESA DDC/CI 标准通道；USB-C / DisplayPort 连接的显示器支持，**HDMI 连接在 Apple Silicon 上通常不透传 DDC**（行业通病，非本应用缺陷）
+
+## 常见问题 FAQ
+
+**Q: 安全吗？它到底改了什么？**
+注入只存在于内存：不改系统文件、不装内核扩展、不需要 sudo、不关 SIP。还原 = 点一下按钮或重启。卸载 = 删 App + 一个配置目录。
+
+**Q: 为什么不在 Mac App Store 上架？**
+App Store 禁用私有 API，而 Apple Silicon 的 HiDPI 解锁只能通过私有 API 实现（同类工具的共同处境）。本项目走 GitHub / 官网分发，**永远免费**。
+
+**Q: 和 BetterDisplay 的区别？**
+BetterDisplay 靠"虚拟屏 + 镜像缩放"，画面发糊；RetinaAlchemy 原生渲染，画质与 Retina 内建屏同机制。此外本应用免费开源、中英双语、专注显示清晰度管理。
+
+**Q: 和 SwitchResX 的关系？**
+互补而非竞争。SwitchResX 的特权助手可以创建自定义时序（它的独家能力）；RetinaAlchemy 会**自动识别并记住**这些自定义档位，纳入统一的自动化管理。你也可以只用 RetinaAlchemy——标准 HiDPI 档位的解锁与切换不依赖任何第三方工具。
+
+**Q: 我的显示器是 2K/1080p，可以用吗？**
+可以——这正是本应用的目标场景（实测 1920×1200、2560×1440 面板）。4K 显示器原生就有 HiDPI，本应用为其提供档位记忆与亮度控制等增值功能。
+
+**Q: 会弄坏我的显示器吗？**
+注入的是显示器自身的 EDID（内容零修改），注入前自动备份。万一异常：重新插拔视频线即完全恢复。
+
+## 免责声明
+
+本项目按"现状"提供，不附带任何担保。`IOAVServiceSetVirtualEDIDMode` 为未公开文档的 API，可能随 macOS 更新改变或失效。本项目与 Apple Inc. 无任何关联。使用风险由使用者自行承担。
+
+## 开发
+
+```bash
+make          # 构建全部（App + CLI 工具）
+make app      # 只构建菜单栏 App
+make tools    # 只构建命令行工具
+make clean    # 清除编译产物
+```
+
+```
+app/Sources/RetinaAlchemy/    SwiftUI 菜单栏应用（界面 + 核心逻辑）
+app/Sources/CAVService/       IOKit API 桥接声明（C 头文件）
+tools/                        命令行工具源码
+docs/                         技术调研与文档
+scripts/                      图标 / 发布辅助脚本
+```
+
+欢迎 Issue 与 PR；提交请遵循现有代码风格。
+
+## 开发致谢
+
+本项目的核心开发与调试由 **ZCode**（GLM 驱动的编程智能体）协作完成——从技术验证、逆向式实验设计到工程实现与发布，均为人机结对产出。
+
+## License
+
+[MIT](LICENSE) © 2026 ChemistryBus

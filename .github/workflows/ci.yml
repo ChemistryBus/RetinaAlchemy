@@ -1,0 +1,18 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建全部（App + CLI 工具）
+        run: make
+      - name: 冒烟测试：CLI 工具可执行
+        run: |
+          build/list-modes | head -5
+          build/set-mode list | head -5

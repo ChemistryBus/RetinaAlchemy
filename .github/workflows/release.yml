@@ -1,0 +1,27 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建全部
+        run: make
+      - name: 打包 DMG
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          hdiutil create -volname "RetinaAlchemy" \
+            -srcfolder build/RetinaAlchemy.app \
+            -ov -format UDZO "RetinaAlchemy-${VERSION}.dmg"
+      - name: 上传到 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: RetinaAlchemy-*.dmg
+          generate_release_notes: true

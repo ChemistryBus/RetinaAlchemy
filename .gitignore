@@ -1,0 +1,20 @@
+# --- macOS ---
+.DS_Store
+
+# --- 编译产物（可随时 make 重新生成，不进仓库）---
+build/
+*.o
+.build/
+
+# --- 公开发布仓库的干净副本（独立 git 仓库，推 GitHub 用）---
+RetinaAlchemy-public/
+
+# --- 将来加 Xcode 工程时用 ---
+xcuserdata/
+DerivedData/
+*.xcuserstate
+
+# --- 编辑器临时文件 ---
+*.swp
+*~
+.private-scan-patterns
