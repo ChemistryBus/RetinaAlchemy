@@ -74,7 +74,7 @@ open build/RetinaAlchemy.app
 ## 技术原理（讲人话版）
 
 1. macOS 判断"这块屏配不配 HiDPI"，依据是显示器开机自报的 **EDID**（显示器的身份证）
-2. Apple Silicon 的显示协商由 **DCP 协处理器**负责——往系统目录放 EDID override 文件的老办法在这里完全失效
+2. Apple Silicon 的显示协商由 **DCP 协处理器**负责——往系统目录放 EDID override 文件的老办法在这里完全失效（本应用因此仅支持 Apple Silicon；Intel Mac 无 DCP，传统 EDID override 方案在那里依然有效）。
 3. RetinaAlchemy 用 IOKit 的 `IOAVServiceSetVirtualEDIDMode` 递交"虚拟身份证"（显示器自己的原始数据），macOS 即解锁全部 HiDPI 档位，**渲染走原生管线**
 4. 注入只存在于内存——所以**开机自动重注入**是本工具的核心功能之一
 

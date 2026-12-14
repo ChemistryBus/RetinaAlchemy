@@ -273,8 +273,8 @@ private struct ExternalDisplayCard: View {
                     .foregroundStyle(.green)
 
                 if isFourKClass {
-                    Text(L10n.tr("4K 显示器原生支持 HiDPI，本应用提供额外档位与记忆功能",
-                                 "4K displays have native HiDPI — this app adds extra modes & memory"))
+                    Text(L10n.tr("4K 屏原生含 HiDPI：本应用补齐档位、亮度与自动化",
+                                 "4K panels have native HiDPI: this app adds modes, brightness & automation"))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                 }

@@ -74,7 +74,7 @@ open build/RetinaAlchemy.app
 ## How it works (plain-language version)
 
 1. macOS decides whether a display "deserves" HiDPI based on the **EDID** — the identity card the monitor reports at power-on
-2. On Apple Silicon, display negotiation is handled by the **DCP coprocessor** — the old EDID-override-file trick is completely dead there
+2. On Apple Silicon, display negotiation is handled by the **DCP coprocessor** — the old trick of dropping EDID override files into system folders is completely dead there (hence this app is Apple Silicon-only; on Intel Macs the classic EDID-override route still works).
 3. RetinaAlchemy calls IOKit's `IOAVServiceSetVirtualEDIDMode` to hand the system a "virtual identity" (the display's own original data), and macOS unlocks every HiDPI mode — rendered through the **native pipeline**
 4. The injection lives only in memory — which is why **automatic re-injection at login** is one of this tool's core features
 
