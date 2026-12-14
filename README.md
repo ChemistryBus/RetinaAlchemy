@@ -6,7 +6,7 @@
 
 # RetinaAlchemy
 
-**让 macOS 在"非 4K 外接显示器"上开启真正的原生 HiDPI**
+**让 Apple Silicon Mac 在所有外接显示器上开启真正的原生 HiDPI**
 
 <p>不糊 · 免 sudo · 不关 SIP · 零残留 · 免费开源 · 中英双语</p>
 <p><strong>v0.4.0 — 亮度控制 + 档位菜单对齐系统设置 + 多屏定点管理</strong></p>
@@ -15,20 +15,20 @@
   <a href="https://github.com/ChemistryBus/RetinaAlchemy/releases"><img src="https://img.shields.io/github/v/release/ChemistryBus/RetinaAlchemy?color=blue&cacheSeconds=300" alt="release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="MIT"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B-lightgrey" alt="macOS 13+">
-  <img src="https://img.shields.io/badge/Apple%20Silicon-%20%7C%20Intel-blue" alt="Apple Silicon | Intel">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-blue" alt="Apple Silicon">
 </p>
 
 </div>
 
 ---
 
-**一句话**：苹果对**所有外接显示器**的 HiDPI 支持都很吝啬——非 4K 屏完全不给，4K 屏也只给标准档。RetinaAlchemy 让 macOS 重新识别显示器，解锁**系统原生渲染管线**的全部 HiDPI 档位，并把它变成装完就不用管的事。
+**一句话**：苹果对 Apple Silicon Mac 的**所有外接显示器** HiDPI 支持都很吝啬——非 4K 屏完全不给，4K 屏也只给标准档、不管亮度。RetinaAlchemy 让 macOS 重新识别显示器，解锁**系统原生渲染管线**的全部 HiDPI 档位，并把它变成装完就不用管的事。
 
 ## 它是什么
 
 不是虚拟屏，不是镜像缩放，也不改任何系统文件。它通过 IOKit 的 IOAVService 接口在运行时递交"虚拟 EDID"（内容就是**显示器自己的原始数据**，零伪造），macOS 随即把这块屏按高分屏对待——渲染走的是和 Retina 内建屏**完全相同的原生管线**。
 
-**它解决的核心痛点**：BetterDisplay 能给高分界面但靠镜像缩放（糊）；SwitchResX 官方文档自认在 Apple Silicon 上 HiDPI 仅限 4K 外接屏；老办法（EDID override 文件）在 Apple Silicon 上已被系统封死。RetinaAlchemy 是目前**唯一在所有外接屏上提供原生管线 HiDPI 管理**的免费开源方案——非 4K 屏解锁完整 HiDPI，4K 屏获得增值档位、亮度控制与自动化。
+**它解决的核心痛点**：BetterDisplay 能给高分界面但靠镜像缩放（糊）；SwitchResX 官方文档自认在 Apple Silicon 上 HiDPI 仅限 4K 外接屏；老办法（EDID override 文件）在 Apple Silicon 上已被系统封死。RetinaAlchemy 是目前**唯一在 Apple Silicon 上为所有外接屏提供原生管线 HiDPI 管理**的免费开源方案——非 4K 屏解锁完整 HiDPI，4K 屏获得亮度控制与显示自动化。
 
 **它不是什么**：不是虚拟镜像工具（不发糊但也不走镜像路线）；不能凭空创造档位表之外的分辨率（苹果 DCP 的档位算法黑盒，详见 FAQ）；不管理内建屏（Retina 屏本来就有完整 HiDPI）；不联网、不收集任何数据。
 
@@ -53,7 +53,7 @@
 
 **方式二：从源码构建**
 
-需要 macOS 13+ 和 Xcode Command Line Tools：
+需要 **Apple Silicon Mac**（Intel 不支持，见 FAQ）、macOS 13+ 和 Xcode Command Line Tools：
 
 ```bash
 git clone https://github.com/ChemistryBus/RetinaAlchemy.git
@@ -100,8 +100,11 @@ BetterDisplay 靠"虚拟屏 + 镜像缩放"，画面发糊；RetinaAlchemy 原�
 **Q: 和 SwitchResX 的关系？**
 互补而非竞争。SwitchResX 的特权助手可以创建自定义时序（它的独家能力）；RetinaAlchemy 会**自动识别并记住**这些自定义档位，纳入统一的自动化管理。你也可以只用 RetinaAlchemy——标准 HiDPI 档位的解锁与切换不依赖任何第三方工具。
 
-**Q: 我的显示器是 2K/1080p，可以用吗？**
-可以——这正是本应用的目标场景（实测 1920×1200、2560×1440 面板）。4K 显示器原生就有 HiDPI，本应用为其提供档位记忆与亮度控制等增值功能。
+**Q: 我的显示器是 2K/1080p/4K，可以用吗？**
+可以——实测覆盖 1920×1200、2560×1440 面板。非 4K 屏是主场景（完整解锁 HiDPI）；4K 屏原生已有 HiDPI，本应用提供**亮度控制、档位记忆与自动化**。
+
+**Q: Intel 芯片的 Mac 能用吗？**
+不能。Intel Mac 的显示协商不走 DCP 协处理器，本应用的核心接口不存在。Intel 用户请使用传统 EDID override 方案（如 one-key-hidpi）——那条路在 Intel 上依然有效。
 
 **Q: 会弄坏我的显示器吗？**
 注入的是显示器自身的 EDID（内容零修改），注入前自动备份。万一异常：重新插拔视频线即完全恢复。

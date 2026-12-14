@@ -6,7 +6,7 @@
 
 # RetinaAlchemy
 
-**Enable true native HiDPI for non-4K external displays on macOS**
+**Enable true native HiDPI for all external displays on Apple Silicon Macs**
 
 <p>No blur · No sudo · No SIP tweaks · Zero residue · Free & open source · Bilingual UI</p>
 <p><strong>v0.4.0 — brightness control + mode menu aligned with System Settings + per-display management</strong></p>
@@ -15,20 +15,20 @@
   <a href="https://github.com/ChemistryBus/RetinaAlchemy/releases"><img src="https://img.shields.io/github/v/release/ChemistryBus/RetinaAlchemy?color=blue&cacheSeconds=300" alt="release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="MIT"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B-lightgrey" alt="macOS 13+">
-  <img src="https://img.shields.io/badge/Apple%20Silicon-%20%7C%20Intel-blue" alt="Apple Silicon | Intel">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-blue" alt="Apple Silicon">
 </p>
 
 </div>
 
 ---
 
-**In one sentence**: Apple is stingy with HiDPI on **all external displays** — non-4K panels get none at all, and 4K panels only get the standard ladder. RetinaAlchemy makes macOS re-identify the display and unlocks every HiDPI mode of its **native rendering pipeline** — then turns the whole thing into set-and-forget.
+**In one sentence**: Apple is stingy with HiDPI on **all external displays** of Apple Silicon Macs — non-4K panels get none at all, and 4K panels only get the standard ladder with no brightness control. RetinaAlchemy makes macOS re-identify the display and unlocks every HiDPI mode of its **native rendering pipeline** — then turns the whole thing into set-and-forget.
 
 ## What it is
 
 Not a virtual display, not mirroring, and it never touches system files. It hands macOS a "virtual EDID" at runtime through the IOKit IOAVService interface (containing **the display's own, unmodified data** — nothing forged), and macOS instantly treats the display as high-resolution — rendered through the exact same native pipeline as a Retina built-in display.
 
-**The pain it solves**: BetterDisplay offers high-res desktops but via virtual-screen mirroring (blurry); SwitchResX's own documentation states HiDPI on Apple Silicon is limited to 4K external displays; the old EDID-override-file trick is dead on Apple Silicon. RetinaAlchemy is currently the **only free, open-source solution delivering native-pipeline HiDPI management for all external displays** — full HiDPI unlock on non-4K panels, extra modes / brightness / automation on 4K ones.
+**The pain it solves**: BetterDisplay offers high-res desktops but via virtual-screen mirroring (blurry); SwitchResX's own documentation states HiDPI on Apple Silicon is limited to 4K external displays; the old EDID-override-file trick is dead on Apple Silicon. RetinaAlchemy is currently the **only free, open-source solution delivering native-pipeline HiDPI management for all external displays on Apple Silicon** — full HiDPI unlock on non-4K panels, brightness control and display automation on 4K ones.
 
 **What it is not**: not a virtual-mirroring tool; it cannot invent resolutions beyond the system's mode table (Apple's DCP ladder algorithm is a black box — see FAQ); it does not manage built-in displays (Retina screens already have full HiDPI); it never connects to the network or collects data.
 
@@ -53,7 +53,7 @@ Grab `RetinaAlchemy-0.4.0.dmg` from the [Releases page](../../releases) and drag
 
 **Option 2: build from source**
 
-Requires macOS 13+ and Xcode Command Line Tools:
+Requires an **Apple Silicon Mac** (Intel is not supported — see FAQ), macOS 13+ and Xcode Command Line Tools:
 
 ```bash
 git clone https://github.com/ChemistryBus/RetinaAlchemy.git
@@ -100,8 +100,11 @@ BetterDisplay uses "virtual display + mirroring" — the image gets blurry. Reti
 **Q: How does it relate to SwitchResX?**
 Complementary, not competing. SwitchResX's privileged helper can create custom timings (its unique ability); RetinaAlchemy **automatically recognizes and remembers** those custom modes and brings them into unified automation. You can also use RetinaAlchemy alone — standard HiDPI unlock and switching depends on nothing else.
 
-**Q: My display is 2K / 1080p — can I use it?**
-Yes — that's exactly the target scenario (tested on 1920×1200 and 2560×1440 panels). 4K displays have native HiDPI; this app adds mode memory, brightness control and other extras.
+**Q: My display is 2K / 1080p / 4K — can I use it?**
+Yes — tested on 1920×1200 and 2560×1440 panels. Non-4K panels are the core scenario (full HiDPI unlock); 4K panels get **brightness control, mode memory and automation**.
+
+**Q: Does it work on Intel Macs?**
+No. Intel Macs don't negotiate displays through the DCP coprocessor, so this app's core interface doesn't exist there. Intel users can use classic EDID-override solutions (e.g. one-key-hidpi) — those still work on Intel.
 
 **Q: Could it break my monitor?**
 The injected EDID is the display's **own** (zero modification), backed up before injection. If anything looks wrong: re-plug the cable and everything is back.
