@@ -347,7 +347,7 @@ private struct ExternalDisplayCard: View {
         if group.count == 1 {
             modeButton(best)
         } else {
-            Menu("\(best.pointWidth)×\(best.pointHeight)（\(best.pixelWidth)×\(best.pixelHeight) px）") {
+            Menu("\(best.pixelWidth)×\(best.pixelHeight)") {
                 ForEach(group) { mode in
                     Button {
                         model.apply(mode: mode, on: display)
