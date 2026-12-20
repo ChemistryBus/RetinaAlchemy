@@ -52,15 +52,10 @@ struct DisplayModeInfo: Identifiable, Hashable {
         }
     }
 
-    /// 菜单条目标签——与 macOS 系统设置的标注口径一致：
-    /// HiDPI 缩放档以**渲染缓冲尺寸**为主标签（系统设置就是这么标的，
-    /// 如 MacBook Pro 显示"3600×2338"），UI 尺寸放括号；
-    /// 1x 档以 UI 尺寸为主，明确标注模糊。
+    /// 菜单条目标签：只显示一个数字，与 macOS 系统设置/SwitchResX 的标法
+    /// 完全一致（HiDPI 缩放档标注渲染缓冲尺寸，如 1440×2560 = UI 720×1280）
     var menuLabel: String {
-        if isHiDPI {
-            return "\(pixelWidth)×\(pixelHeight)（UI \(pointWidth)×\(pointHeight)）"
-        }
-        return "\(pointWidth)×\(pointHeight)（1x，模糊）"
+        "\(pixelWidth)×\(pixelHeight)"
     }
 
     /// 档位描述，如 "HiDPI 1920×1200（3840×2400 px）@75Hz"；

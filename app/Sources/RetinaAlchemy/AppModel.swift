@@ -477,17 +477,6 @@ final class AppModel: ObservableObject {
             : L10n.tr("不再自动恢复外接屏亮度。", "Brightness auto-restore disabled.")
     }
 
-    func setShowAllResolutions(_ on: Bool) {
-        settings.showAllResolutions = on
-        AppSettings.save(settings)
-        refresh()
-        message = on
-            ? L10n.tr("档位菜单已与系统设置对齐：1x 档会标注“模糊”。",
-                      "Mode menu now matches System Settings: 1x modes are marked blurry.")
-            : L10n.tr("档位菜单恢复为只列 HiDPI 清晰档。",
-                      "Mode menu back to HiDPI-only.")
-    }
-
     func setLanguage(_ language: AppLanguage) {
         settings.language = language == .system ? nil : language
         AppSettings.save(settings)

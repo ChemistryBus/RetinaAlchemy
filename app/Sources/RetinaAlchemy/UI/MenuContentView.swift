@@ -211,18 +211,6 @@ private struct ExternalDisplayCard: View {
         })
     }
 
-    /// 1x 档家族（无超采样，仅"显示所有分辨率"开启时列出）：同样按 UI 面积降序
-    private var oneXGroups: [[DisplayModeInfo]] {
-        groupByResolution(DisplayManager.allModes(for: display.id)
-            .filter { !$0.isHiDPI }
-            .sorted { a, b in
-                let areaA = a.pointWidth * a.pointHeight
-                let areaB = b.pointWidth * b.pointHeight
-                if areaA != areaB { return areaA > areaB }
-                return a.refreshRate > b.refreshRate
-            })
-    }
-
     /// 原生最高清档（像素面积最大的 HiDPI 档）
     private var nativeMode: DisplayModeInfo? {
         model.topModes[display.id] ?? hidpiGroups.first?.first
@@ -291,24 +279,6 @@ private struct ExternalDisplayCard: View {
 
                 groupedModeMenu
 
-                HStack(alignment: .top, spacing: 6) {
-                    Toggle(isOn: Binding(
-                        get: { model.settings.showAllResolutions },
-                        set: { model.setShowAllResolutions($0) }
-                    )) {
-                        Text(L10n.tr("显示所有", "Show all"))
-                            .font(.caption2)
-                    }
-                    .toggleStyle(.checkbox)
-                    .disabled(model.busy)
-                    Spacer()
-                    Text(L10n.tr("主标签 = 渲染缓冲（与系统设置同口径）；括号 = UI 尺寸",
-                                 "Main label = render buffer (same as System Settings); brackets = UI size"))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
                 Button {
                     model.restoreIdentity()
                 } label: {
@@ -361,17 +331,8 @@ private struct ExternalDisplayCard: View {
 
     private var groupedModeMenu: some View {
         Menu {
-            Section(L10n.tr("HiDPI 清晰档", "HiDPI · sharp")) {
-                ForEach(hidpiGroups.indices, id: \.self) { gi in
-                    resolutionEntries(hidpiGroups[gi])
-                }
-            }
-            if model.settings.showAllResolutions {
-                Section(L10n.tr("1x · 无超采样（偏软）", "1x · no supersampling (softer)")) {
-                    ForEach(oneXGroups.indices, id: \.self) { gi in
-                        resolutionEntries(oneXGroups[gi])
-                    }
-                }
+            ForEach(hidpiGroups.indices, id: \.self) { gi in
+                resolutionEntries(hidpiGroups[gi])
             }
         } label: {
             Label(L10n.tr("切换清晰度档位", "Switch scaling mode"),
