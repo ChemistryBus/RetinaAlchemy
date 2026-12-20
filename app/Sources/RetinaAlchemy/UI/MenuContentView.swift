@@ -197,15 +197,13 @@ private struct ExternalDisplayCard: View {
     /// HiDPI 档位数（0 = 还没解锁）
     private var hidpiCount: Int { model.hidpiCounts[display.id] ?? 0 }
 
-    /// HiDPI 档家族（清晰档）：按 **UI 桌面面积** 从高到低排序（用户视角的
-    /// "从高到低" = 桌面从大到小；缓冲面积排序在混合长宽比时首列数字会交错，
-    /// 视觉上像未排序——2026-12-20 用户反馈修正）。同 UI 面积时动态刷新率
-    /// 档（VRR）排最前，其余按刷新率降序。
+    /// HiDPI 档家族（清晰档）：按**渲染缓冲宽×高的字典序**从高到低排列，
+    /// 保证菜单第一列数字严格单调下降（用户视角的"从高到低"）；
+    /// 同尺寸时动态刷新率档（VRR）排最前，其余按刷新率降序。
     private var hidpiGroups: [[DisplayModeInfo]] {
         groupByResolution(DisplayManager.hidpiModes(for: display.id).sorted { a, b in
-            let areaA = a.pointWidth * a.pointHeight
-            let areaB = b.pointWidth * b.pointHeight
-            if areaA != areaB { return areaA > areaB }
+            if a.pixelWidth != b.pixelWidth { return a.pixelWidth > b.pixelWidth }
+            if a.pixelHeight != b.pixelHeight { return a.pixelHeight > b.pixelHeight }
             if a.isDynamicRefresh != b.isDynamicRefresh { return a.isDynamicRefresh }
             return a.refreshRate > b.refreshRate
         })

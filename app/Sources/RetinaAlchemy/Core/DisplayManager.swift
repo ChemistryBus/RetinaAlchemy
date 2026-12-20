@@ -52,8 +52,8 @@ struct DisplayModeInfo: Identifiable, Hashable {
         }
     }
 
-    /// 菜单条目标签：只显示一个数字，与 macOS 系统设置/SwitchResX 的标法
-    /// 完全一致（HiDPI 缩放档标注渲染缓冲尺寸，如 1440×2560 = UI 720×1280）
+    /// 菜单条目标签：单个数字 = 渲染缓冲尺寸（与 macOS 系统设置/SwitchResX
+    /// 的标注口径一致，如 1440×2560 = UI 720×1280 的 HiDPI 档）
     var menuLabel: String {
         "\(pixelWidth)×\(pixelHeight)"
     }
