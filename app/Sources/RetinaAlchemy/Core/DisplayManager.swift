@@ -134,13 +134,23 @@ enum DisplayManager {
         allModes(for: id).filter { $0.isHiDPI }
     }
 
-    /// 枚举全部档位
+    /// 枚举全部档位（同一几何参数+刷新率的重复档位去重——DCP 会从不同时序源
+    /// 生成外观相同的档位，不去重会导致菜单出现一模一样的两行）
     static func allModes(for id: CGDirectDisplayID) -> [DisplayModeInfo] {
         let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
         guard let array = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode] else {
             return []
         }
-        return array.map { modeInfo(from: $0) }
+        var seen = Set<String>()
+        var result: [DisplayModeInfo] = []
+        for mode in array {
+            let info = modeInfo(from: mode)
+            let key = info.id
+            if seen.insert(key).inserted {
+                result.append(info)
+            }
+        }
+        return result
     }
 
     /// 把某显示器切到指定档位（在系统当前可见档位中重新匹配后应用）。
