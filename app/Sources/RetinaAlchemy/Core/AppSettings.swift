@@ -32,8 +32,8 @@ struct AppSettings: Codable {
     var autoUnlock = true
     /// 界面语言（nil = 跟随系统）
     var language: AppLanguage?
-    /// 档位菜单是否显示 1x 档（对齐系统设置"显示所有分辨率"；默认只列 HiDPI）
-    var showAllResolutions = false
+    /// 档位菜单是否显示 1x 档（对齐系统设置的完整列表；HiDPI 与 1x 分区陈列）
+    var showAllResolutions = true
     /// 按显示器序列号记住的外接屏亮度（0-100），唤醒/重连时自动恢复
     var displayBrightness: [String: Int] = [:]
     /// 是否记住并自动恢复外接屏亮度

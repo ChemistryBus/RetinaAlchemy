@@ -15,7 +15,7 @@ struct MenuContentView: View {
     @ObservedObject var model: AppModel
 
     private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.1"
     }
 
     var body: some View {
@@ -197,19 +197,21 @@ private struct ExternalDisplayCard: View {
     /// HiDPI 档位数（0 = 还没解锁）
     private var hidpiCount: Int { model.hidpiCounts[display.id] ?? 0 }
 
-    /// HiDPI 档家族（清晰档）：渲染缓冲面积从高到低；动态刷新率档（VRR）
-    /// 排最前，其余按刷新率降序
+    /// HiDPI 档家族（清晰档）：按 **UI 桌面面积** 从高到低排序（用户视角的
+    /// "从高到低" = 桌面从大到小；缓冲面积排序在混合长宽比时首列数字会交错，
+    /// 视觉上像未排序——2026-12-20 用户反馈修正）。同 UI 面积时动态刷新率
+    /// 档（VRR）排最前，其余按刷新率降序。
     private var hidpiGroups: [[DisplayModeInfo]] {
         groupByResolution(DisplayManager.hidpiModes(for: display.id).sorted { a, b in
-            let areaA = a.pixelWidth * a.pixelHeight
-            let areaB = b.pixelWidth * b.pixelHeight
+            let areaA = a.pointWidth * a.pointHeight
+            let areaB = b.pointWidth * b.pointHeight
             if areaA != areaB { return areaA > areaB }
             if a.isDynamicRefresh != b.isDynamicRefresh { return a.isDynamicRefresh }
             return a.refreshRate > b.refreshRate
         })
     }
 
-    /// 1x 档家族（无超采样，仅"显示所有分辨率"开启时列出）：UI 面积从高到低
+    /// 1x 档家族（无超采样，仅"显示所有分辨率"开启时列出）：同样按 UI 面积降序
     private var oneXGroups: [[DisplayModeInfo]] {
         groupByResolution(DisplayManager.allModes(for: display.id)
             .filter { !$0.isHiDPI }
