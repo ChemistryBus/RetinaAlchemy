@@ -9,7 +9,7 @@
 **Enable true native HiDPI for all external displays on Apple Silicon Macs**
 
 <p>No blur · No sudo · No SIP tweaks · Zero residue · Free & open source · Bilingual UI</p>
-<p><strong>v0.4.0 — brightness control + mode menu aligned with System Settings + per-display management</strong></p>
+<p><strong>v0.5.0 — system helper for modes the OS lacks · menu shows actual resolutions</strong></p>
 
 <p>
   <a href="https://github.com/ChemistryBus/RetinaAlchemy/releases"><img src="https://img.shields.io/github/v/release/ChemistryBus/RetinaAlchemy?color=blue&cacheSeconds=300" alt="release"></a>
@@ -30,13 +30,16 @@ Not a virtual display, not mirroring, and it never touches system files. It hand
 
 **The pain it solves**: BetterDisplay offers high-res desktops but via virtual-screen mirroring (blurry); SwitchResX's own documentation states HiDPI on Apple Silicon is limited to 4K external displays; the old EDID-override-file trick is dead on Apple Silicon. RetinaAlchemy is currently the **only free, open-source solution delivering native-pipeline HiDPI management for all external displays on Apple Silicon** — full HiDPI unlock on non-4K panels, brightness control and display automation on 4K ones.
 
-**What it is not**: not a virtual-mirroring tool; it cannot invent resolutions beyond the system's mode table (Apple's DCP ladder algorithm is a black box — see FAQ); it does not manage built-in displays (Retina screens already have full HiDPI); it never connects to the network or collects data.
+**What it is not**: not a virtual-mirroring tool; it never modifies system files (the optional system helper only performs run-time injection); it does not manage built-in displays (Retina screens already have full HiDPI); it never connects to the network or collects data.
 
 ## Features
 
 - **One-click HiDPI unlock**: EDID backed up automatically before injection; revert = one button or a reboot, zero residue
 - **Background auto-pilot**: unlocks and restores your remembered mode at boot, cable re-plug and wake (user-level LaunchAgent, no root)
 - **Per-display mode memory**: remembers your chosen mode keyed by display serial number; multi-monitor setups never interfere
+- **Menu = actual resolutions**: every number is the real desktop size; the list stops at the panel's native resolution
+- **System helper (optional)**: creates HiDPI modes the system doesn't offer (e.g. HiDPI 1600×1000 on a 1920×1200 panel) —
+  one password prompt to install, never resident, fully removed when unticked
 - **External display brightness**: VESA DDC/CI standard (USB-C / DisplayPort displays), slider control + auto-restore on wake
 - **Per-display targeted management**: multi-monitor safe — each display is injected and remembered independently
 - **Programmatic self-check & repair**: one-tap health audit of every external display with automatic repair
@@ -69,7 +72,7 @@ open build/RetinaAlchemy.app
 3. Pick your favourite mode under **"Switch scaling mode"** — it's remembered automatically
 4. In Settings, turn on **"Background auto-pilot"** and **"Launch at login"** — from then on, everything is automatic
 
-**Undo everything**: press "Restore original display identity" in the panel, or just reboot. Uninstall = delete the app + `~/Library/Application Support/RetinaAlchemy/`.
+**Undo everything**: press "Restore original display identity" in the panel, or just reboot. Uninstall = untick “System helper” and “Background auto-enable” (one password prompt; the helper files are deleted) + delete the app + `~/Library/Application Support/RetinaAlchemy/`.
 
 ## How it works (plain-language version)
 
@@ -98,7 +101,7 @@ The App Store bans private APIs — and on Apple Silicon, unlocking HiDPI is **o
 BetterDisplay uses "virtual display + mirroring" — the image gets blurry. RetinaAlchemy renders natively, with the same pipeline as a Retina built-in display. It's also free, open source, bilingual, and focused on clarity management.
 
 **Q: How does it relate to SwitchResX?**
-Complementary, not competing. SwitchResX's privileged helper can create custom timings (its unique ability); RetinaAlchemy **automatically recognizes and remembers** those custom modes and brings them into unified automation. You can also use RetinaAlchemy alone — standard HiDPI unlock and switching depends on nothing else.
+Complementary, not competing. Since v0.5.0 RetinaAlchemy ships its own system helper to add modes the OS lacks and restore them automatically; custom modes created by SwitchResX are likewise **automatically recognized and remembered** and brought into unified automation. You can also use RetinaAlchemy alone — standard HiDPI unlock and switching depends on nothing else.
 
 **Q: My display is 2K / 1080p / 4K — can I use it?**
 Yes — tested on 1920×1200 and 2560×1440 panels. Non-4K panels are the core scenario (full HiDPI unlock); 4K panels get **brightness control, mode memory and automation**.

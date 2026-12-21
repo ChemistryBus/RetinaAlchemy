@@ -194,6 +194,39 @@ int ra_ddc_write_brightness_for_serial(uint32_t serial, unsigned percent) {
     }
 }
 
+// ---- 系统记录的显示器属性（IOKit：IOMobileFramebufferShim 的 DisplayAttributes）----
+// NativeFormatHorizontal/VerticalPixels = 显示器的原生像素格式。部分显示器（尤其
+// 高刷/高带宽屏，如三星 G70D、P275MV MAX）的 EDID 首选时序在 macOS 里是乱码，
+// 而这里仍是可信的真值；个别屏会报成"能收的最大信号"而非面板原生，所以只作候选之一。
+// 按序列号匹配（serial = 0 时取序列号为 0 的那一台）。返回 1 = 找到。
+int ra_native_format_pixels(uint32_t serial, int *width, int *height) {
+    @autoreleasepool {
+        io_iterator_t iterator;
+        if (IOServiceGetMatchingServices(kIOMainPortDefault,
+                                         IOServiceMatching("IOMobileFramebufferShim"),
+                                         &iterator) != KERN_SUCCESS) return 0;
+        int found = 0;
+        io_service_t service;
+        while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL && !found) {
+            CFTypeRef attrs = IORegistryEntryCreateCFProperty(service, CFSTR("DisplayAttributes"),
+                                                              kCFAllocatorDefault, 0);
+            if (attrs) {
+                NSDictionary *dict = [(__bridge NSDictionary *)attrs objectForKey:@"ProductAttributes"];
+                NSNumber *sn = [dict objectForKey:@"SerialNumber"];
+                NSNumber *w = [(__bridge NSDictionary *)attrs objectForKey:@"NativeFormatHorizontalPixels"];
+                NSNumber *h = [(__bridge NSDictionary *)attrs objectForKey:@"NativeFormatVerticalPixels"];
+                if (sn && w && h && (uint32_t)sn.unsignedIntValue == serial) {
+                    *width = w.intValue; *height = h.intValue; found = 1;
+                }
+                CFRelease(attrs);
+            }
+            IOObjectRelease(service);
+        }
+        IOObjectRelease(iterator);
+        return found;
+    }
+}
+
 int ra_inject_edid(const uint8_t *bytes, size_t length) {
     return ra_inject_edid_mode(bytes, length, 1);
 }

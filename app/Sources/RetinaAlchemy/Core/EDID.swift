@@ -147,6 +147,17 @@ struct EDID {
         return result
     }
 
+    /// 面板原生尺寸：取 EDID 里最大的一个可信时序。
+    /// 不少便宜显示器的首选时序槽是垃圾数据（见 nativeTiming 注释），
+    /// 所以标准时序槽里的大尺寸也一并参与比较。
+    var panelNativeSize: (width: Int, height: Int)? {
+        var candidates: [(Int, Int)] = []
+        if isSaneTiming, let t = nativeTiming { candidates.append((t.hActive, t.vActive)) }
+        for st in standardTimings where st.h >= 1280 { candidates.append((st.h, st.v)) }
+        guard let biggest = candidates.max(by: { $0.0 * $0.1 < $1.0 * $1.1 }) else { return nil }
+        return (width: biggest.0, height: biggest.1)
+    }
+
     // MARK: 校验与修复
 
     /// 重算基础块校验和（byte 127），使整块求和 ≡ 0 (mod 256)

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 安装到 /Library/LaunchDaemons/ 的助手登记表模板；__HELPER__ 在安装时
+	     替换为 /Library/PrivilegedHelperTools/ 里的实际路径。
+	     不设 RunAtLoad：助手不常驻，只在被调用时由系统按需唤起。 -->
+	<key>Label</key>
+	<string>com.chemistrybus.retinaalchemy.helper</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__HELPER__</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>com.chemistrybus.retinaalchemy.helper</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

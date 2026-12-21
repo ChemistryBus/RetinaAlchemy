@@ -15,7 +15,7 @@ struct MenuContentView: View {
     @ObservedObject var model: AppModel
 
     private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.0"
     }
 
     var body: some View {
@@ -119,6 +119,23 @@ struct MenuContentView: View {
                 .textCase(.uppercase)
 
             Toggle(isOn: Binding(
+                get: { model.helperInstalled },
+                set: { model.setHelper($0) }
+            )) {
+                Text(L10n.tr("系统助手（添加系统没有的档位）",
+                             "System helper (add modes the system lacks)"))
+                    .font(.callout)
+            }
+            .toggleStyle(.checkbox)
+            .disabled(model.busy)
+
+            Text(L10n.tr("装一个只做一件事的小程序：以管理员身份把你想要的档位告诉系统。不常驻内存，只在需要时被唤起；取消勾选即彻底移除。安装时系统会要一次开机密码。",
+                         "Installs one tiny program that does a single job: tells the system about the mode you want, with administrator rights. It sits idle and is woken only when needed; untick to remove it completely. macOS asks for your password once during install."))
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Toggle(isOn: Binding(
                 get: { model.agentEnabled },
                 set: { model.setAgent($0) }
             )) {
@@ -193,20 +210,20 @@ struct MenuContentView: View {
 private struct ExternalDisplayCard: View {
     let display: DisplayUnit
     @ObservedObject var model: AppModel
+    /// 这张卡片等待确认的"要添加的档位"
+    private var pendingTier: CustomTierRecord? {
+        model.pendingTier?.displayID == display.id ? model.pendingTier?.tier : nil
+    }
+
+    private var isPortrait: Bool { display.current.pointHeight > display.current.pointWidth }
 
     /// HiDPI 档位数（0 = 还没解锁）
     private var hidpiCount: Int { model.hidpiCounts[display.id] ?? 0 }
 
-    /// HiDPI 档家族（清晰档）：按**渲染缓冲宽×高的字典序**从高到低排列，
-    /// 保证菜单第一列数字严格单调下降（用户视角的"从高到低"）；
-    /// 同尺寸时动态刷新率档（VRR）排最前，其余按刷新率降序。
+    /// 档位菜单的数据：按**界面实际大小的宽×高字典序**从高到低排列（第一列数字
+    /// 严格单调下降），最高到面板原生；超出面板的档不列（见 DisplayManager.menuModes）
     private var hidpiGroups: [[DisplayModeInfo]] {
-        groupByResolution(DisplayManager.hidpiModes(for: display.id).sorted { a, b in
-            if a.pixelWidth != b.pixelWidth { return a.pixelWidth > b.pixelWidth }
-            if a.pixelHeight != b.pixelHeight { return a.pixelHeight > b.pixelHeight }
-            if a.isDynamicRefresh != b.isDynamicRefresh { return a.isDynamicRefresh }
-            return a.refreshRate > b.refreshRate
-        })
+        groupByResolution(DisplayManager.menuModes(for: display.id))
     }
 
     /// 原生最高清档（像素面积最大的 HiDPI 档）
@@ -214,14 +231,13 @@ private struct ExternalDisplayCard: View {
         model.topModes[display.id] ?? hidpiGroups.first?.first
     }
 
-    /// 同一分辨率（点数+像素数相同）的档位归为一组，组内按刷新率从高到低。
-    /// 输入需已按面积排序，输出保持顺序。
+    /// 同一界面尺寸的档位归为一组，组内按刷新率从高到低。输入需已排好序。
     private func groupByResolution(_ modes: [DisplayModeInfo]) -> [[DisplayModeInfo]] {
         var groups: [[DisplayModeInfo]] = []
         var current: [DisplayModeInfo] = []
         var currentKey = ""
         for m in modes {
-            let key = "\(m.pointWidth).\(m.pointHeight).\(m.pixelWidth).\(m.pixelHeight)"
+            let key = "\(m.pointWidth).\(m.pointHeight)"
             if key != currentKey {
                 if !current.isEmpty { groups.append(current) }
                 current = [m]
@@ -277,6 +293,8 @@ private struct ExternalDisplayCard: View {
 
                 groupedModeMenu
 
+                customTierSection
+
                 Button {
                     model.restoreIdentity()
                 } label: {
@@ -309,6 +327,82 @@ private struct ExternalDisplayCard: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(cardBackground)
+        .alert(addAlertTitle, isPresented: Binding(
+            get: { pendingTier != nil },
+            set: { if !$0 { model.pendingTier = nil } }
+        )) {
+            Button(L10n.tr("添加", "Add")) {
+                if let tier = pendingTier { model.addCustomTier(tier, for: display) }
+                model.pendingTier = nil
+            }
+            Button(L10n.tr("取消", "Cancel"), role: .cancel) { model.pendingTier = nil }
+        } message: {
+            Text(addAlertMessage)
+        }
+    }
+
+    // MARK: 缺失档位（系统本来没有的档位）
+
+    private var addAlertTitle: String {
+        L10n.tr("添加档位 \(pendingTier?.label(portrait: isPortrait) ?? "")？",
+                "Add mode \(pendingTier?.label(portrait: isPortrait) ?? "")?")
+    }
+
+    /// 讲清风险和还原方法，再让用户点确认
+    private var addAlertMessage: String {
+        L10n.tr("""
+            系统本来不提供这个档位，RetinaAlchemy 会请系统助手为你生成它。添加时屏幕会黑一下再亮起（约 10 秒）。
+
+            如果屏幕一直黑着：拔掉视频线重新插上，或重启电脑，即可回到原状，不会损坏任何东西。
+
+            添加后，原来的最高档会暂时从列表里消失——移除这个档位并重新插线即可找回。这个尺寸在这块屏上若没有出现，会自动撤回。
+            """,
+                """
+            The system doesn't offer this mode; RetinaAlchemy asks the system helper to create it. The screen will go black for a moment and come back (about 10 seconds).
+
+            If the screen stays black: unplug and re-plug the video cable, or restart the Mac. Everything returns to how it was — nothing is damaged.
+
+            After adding, the previous top mode temporarily disappears from the list — remove this mode and re-plug the cable to get it back. If the size doesn't appear on this display, it is withdrawn automatically.
+            """)
+    }
+
+    @ViewBuilder
+    private var customTierSection: some View {
+        if let tier = model.customTier(for: display) {
+            HStack(spacing: 4) {
+                Image(systemName: "plus.square.on.square")
+                    .font(.caption2)
+                    .foregroundStyle(.purple)
+                Text(model.customTierActive(tier, for: display)
+                     ? L10n.tr("已添加档位 \(tier.label(portrait: isPortrait)) · 重启/重插后自动恢复",
+                               "Added mode \(tier.label(portrait: isPortrait)) · restored after restart/re-plug")
+                     : L10n.tr("已添加档位 \(tier.label(portrait: isPortrait)) · 等待恢复",
+                               "Added mode \(tier.label(portrait: isPortrait)) · waiting to be restored"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(L10n.tr("移除", "Remove")) { model.removeCustomTier(for: display) }
+                    .font(.caption)
+                    .buttonStyle(.borderless)
+                    .disabled(model.busy)
+            }
+        } else if hidpiCount > 0, let tiers = model.missingCandidates[display.id], !tiers.isEmpty {
+            HStack {
+                Menu {
+                    ForEach(tiers, id: \.self) { tier in
+                        Button(tier.label(portrait: isPortrait)) { model.pendingTier = (display.id, tier) }
+                    }
+                } label: {
+                    Label(L10n.tr("添加系统没有的档位", "Add a mode the system lacks"),
+                          systemImage: "plus.viewfinder")
+                        .font(.callout)
+                }
+                .disabled(model.busy)
+                .fixedSize()
+                Spacer()
+            }
+        }
     }
 
     // MARK: 分层档位菜单
@@ -347,7 +441,7 @@ private struct ExternalDisplayCard: View {
         if group.count == 1 {
             modeButton(best)
         } else {
-            Menu("\(best.pixelWidth)×\(best.pixelHeight)") {
+            Menu(best.menuLabel) {
                 ForEach(group) { mode in
                     Button {
                         model.apply(mode: mode, on: display)

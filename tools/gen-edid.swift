@@ -8,6 +8,8 @@
 //   gen-edid ladder                     爬梯实验：原始→purified→minimal→
 //                                       reidentified，每步注入并统计 HiDPI 档位数
 //   gen-edid selftest                   解析/整形闭环自检
+//   gen-edid helper <status|install|uninstall|ping|inject|reset>
+//                                       系统助手（特权注入）的安装与探测
 //
 // 说明: parse/variants/selftest 纯数据操作；inject/ladder 需要接显示器。
 // 注入/还原/读取经 ObjC 桥接层（ra-bridge.m，与 force-edid.m 同源）。
@@ -309,11 +311,11 @@ func hidpiCount() -> Int {
 
 @main
 struct GenEdidCLI {
-    static func main() {
+    static func main() async {
         setbuf(stdout, nil)   // 崩溃时也能看到已打印的步骤
         let args = CommandLine.arguments
         guard args.count >= 2 else {
-            print("用法: gen-edid <doctor|fix|parse|variants|inject|reset|ladder|selftest> [文件]")
+            print("用法: gen-edid <doctor|fix|parse|variants|inject|reset|ladder|selftest|helper|agent> [参数]")
             exit(1)
         }
 
@@ -379,62 +381,140 @@ struct GenEdidCLI {
 
         case "agent":
             // 无界面后台代理：单次运行后退出。
-            // LaunchAgent 每 60 秒拉起一次：有未解锁外接屏 → 爬梯解锁 →
-            // 应用记住的偏好 → 退出；无事可做 → 立即退出（平时零开销）。
-            let settings = AppSettings.load()
-            guard let d = externalDisplayID() else { exit(0) }
-            // 睡眠防护：显示器休眠期间不动手（唤醒重协商时档位表短暂残缺，
-            // 旧版会误判"未解锁"→ 注入 → 落回默认档，即 2026-12-05 事故根因）
-            if CGDisplayIsAsleep(d) != 0 { exit(0) }
-            let opts = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
-
-            // 双采样防误判：两次读数（间隔 3 秒）都 <10 档且稳定，才认定锁死
-            func hidpiCountNow() -> Int {
-                guard let arr = CGDisplayCopyAllDisplayModes(d, opts) as? [CGDisplayMode] else { return 0 }
-                return arr.filter {
-                    Int($0.pixelWidth) != Int($0.width) || Int($0.pixelHeight) != Int($0.height)
-                }.count
-            }
-            let first = hidpiCountNow()
-            guard first < 10 else { exit(0) }   // 已解锁，无事可做
-            Thread.sleep(forTimeInterval: 3.0)
-            if CGDisplayIsAsleep(d) != 0 { exit(0) }
-            let second = hidpiCountNow()
-            guard second < 10, second == first else { exit(0) }   // 协商中或已自愈
-
-            // 注入源 = 显示器当前 EDID（锁死状态下即物理 EDID = 显示器自身身份，
-            // 无需依赖备份文件路径，launchd 环境下也稳定）
-            var buf = [UInt8](repeating: 0, count: 512)
-            let serial = UInt32(CGDisplaySerialNumber(d))
-            let got = buf.withUnsafeMutableBytes { raw -> Int32 in
-                guard let b = raw.baseAddress else { return 0 }
-                return ra_read_edid_for_serial(b.assumingMemoryBound(to: UInt8.self),
-                                               raw.count, serial)
-            }
-            guard got > 0, let base = EDID(data: Data(buf.prefix(Int(got)))) else { exit(1) }
-            _ = inject(base, serial: serial)
-            Thread.sleep(forTimeInterval: 3.0)
-            let modes = { () -> [ModeSnapshot] in
-                (CGDisplayCopyAllDisplayModes(d, opts) as? [CGDisplayMode])?.map {
-                    ModeSnapshot(w: Int($0.width), h: Int($0.height),
-                                 pw: Int($0.pixelWidth), ph: Int($0.pixelHeight),
-                                 rr: $0.refreshRate)
-                } ?? []
-            }()
-            guard modes.filter({ $0.isHiDPI }).count >= 10 else { exit(1) }
-
-            // 应用记住的偏好（在表中即可）
-            let vendor = CGDisplayVendorNumber(d)
-            let key = serial != 0 ? "\(vendor)-\(serial)" : "\(vendor)-0"
-            if let pref = settings.displayPreferences[key] {
-                let target = ModeSnapshot(w: pref.pointWidth, h: pref.pointHeight,
-                                          pw: pref.pixelWidth, ph: pref.pixelHeight,
-                                          rr: pref.refreshRate)
-                if modes.contains(where: { $0.id == target.id }) {
-                    _ = switchMode(d, to: target)
+            // LaunchAgent 每 60 秒拉起一次：有屏要处理 → 解锁 → 恢复缺失档位 →
+            // 回档 → 退出；无事可做 → 立即退出（平时零开销）。
+            // 流程与 App 共用 TierEngine（同一套逻辑，结果同样程序核对）。
+            var settings = AppSettings.load()
+            let helperInstalled = HelperManager.isInstalled
+            func needsWork() -> Bool {
+                let externals = DisplayManager.externalDisplays()
+                guard !externals.isEmpty,
+                      !externals.contains(where: { CGDisplayIsAsleep($0.id) != 0 }) else { return false }
+                // 睡眠防护：显示器休眠期间不动手（唤醒重协商时档位表短暂残缺，
+                // 旧版会误判"未解锁"→ 注入 → 落回默认档，即 2026-12-05 事故根因）
+                if externals.contains(where: {
+                    DisplayManager.hidpiModeCount(for: $0.id) == 0
+                }) { return true }
+                guard helperInstalled else { return false }
+                return externals.contains {
+                    TierEngine.customTierPending(displayID: $0.id, settings: settings)
                 }
             }
+            guard needsWork() else { exit(0) }
+            // 双采样防误判：两次读数（间隔 3 秒）都有活要干，才动手
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard needsWork() else { exit(0) }
+
+            var updated = settings
+            let result = await TierEngine.maintain(settings: &updated,
+                                                   helperAvailable: helperInstalled)
+            settings = updated
+            if result.settingsChanged { AppSettings.save(settings) }
+            for message in result.messages { print(message) }
             exit(0)
+
+        case "custom":
+            // 由任意 EDID 生成"缺失档位"EDID：custom <base.bin> <缓冲宽> <缓冲高> <刷新率> [输出.bin]
+            guard args.count >= 6, let base = loadEDID(args[2]),
+                  let w = Int(args[3]), let h = Int(args[4]), let rr = Double(args[5]) else {
+                print("用法: gen-edid custom <base.bin> <缓冲宽> <缓冲高> <刷新率> [输出.bin]")
+                exit(1)
+            }
+            let tier = CustomTierRecord(bufferWidth: w, bufferHeight: h, refreshRate: rr)
+            guard let custom = EDIDGenerator.makeCustomTierEDID(from: base, tier: tier) else {
+                print("❌ 无法生成（超出带宽上限 \(EDIDGenerator.maxTierPixelClockMHz)MHz，或时序构造失败）")
+                exit(1)
+            }
+            describe(custom)
+            if args.count >= 7 {
+                try? custom.data.write(to: URL(fileURLWithPath: args[6]))
+                print("已写入 \(args[6])")
+            }
+
+        case "menu":
+            // 打印 App 档位菜单实际会列出的条目，并核对第一列数字严格从高到低
+            for display in DisplayManager.externalDisplays() {
+                let modes = DisplayManager.menuModes(for: display.id)
+                let all = DisplayManager.hidpiModes(for: display.id)
+                let labels = modes.map { $0.menuLabel }
+                let firstColumn = modes.map { $0.pointWidth }
+                let monotonic = zip(firstColumn, firstColumn.dropFirst()).allSatisfy { $0 >= $1 }
+                print("Display \(display.id) 序列号 \(CGDisplaySerialNumber(display.id))：菜单 \(labels.count) 项（系统共 \(all.count) 个 HiDPI 档）")
+                print("  " + labels.joined(separator: ", "))
+                print(monotonic ? "  [PASS] 第一列从高到低" : "  [FAIL] 第一列不是单调的")
+            }
+
+        case "candidates":
+            // 列出每块外接屏当前可添加的档位（界面"添加系统没有的档位"菜单的同一份计算）
+            for display in DisplayManager.externalDisplays() {
+                let tiers = TierEngine.missingTierCandidates(for: display.id)
+                let portrait = display.current.pointHeight > display.current.pointWidth
+                let list = tiers.isEmpty ? "(无)" : tiers.map { $0.label(portrait: portrait) }.joined(separator: ", ")
+                print("Display \(display.id) 序列号 \(CGDisplaySerialNumber(display.id))：\(list)")
+            }
+
+        case "agentctl":
+            // 后台代理（用户级 LaunchAgent，无需密码）：agentctl <status|install|uninstall>
+            guard args.count >= 3 else {
+                print("用法: gen-edid agentctl <status|install|uninstall>"); exit(1)
+            }
+            switch args[2] {
+            case "status":
+                print(UnlockAgent.isEnabled ? "后台代理：已安装" : "后台代理：未安装")
+            case "install":
+                do { try UnlockAgent.install(); print("✅ 后台代理已安装") }
+                catch { print("❌ 安装失败：\(error.localizedDescription)"); exit(1) }
+            case "uninstall":
+                UnlockAgent.uninstall(); print("✅ 后台代理已卸载")
+            default: print("未知子命令 \(args[2])"); exit(1)
+            }
+
+        case "helper":
+            // 系统助手：安装/卸载会弹系统密码框（必须脱离主线程，见 HelperClient.swift）
+            guard args.count >= 3 else {
+                print("用法: gen-edid helper <status|install|uninstall|ping|inject <序列号> <file.bin>|reset>")
+                exit(1)
+            }
+            switch args[2] {
+            case "status":
+                print("助手注册状态：\(HelperManager.isInstalled ? "已安装" : "未安装")")
+            case "install":
+                do {
+                    try await HelperManager.install()
+                    print("✅ 系统助手已安装")
+                } catch { print("❌ 安装失败：\(error.localizedDescription)"); exit(1) }
+            case "uninstall":
+                do {
+                    try await HelperManager.uninstall()
+                    print("✅ 系统助手已移除")
+                } catch { print("❌ 移除失败：\(error.localizedDescription)"); exit(1) }
+            case "ping-detail":
+                // 打印助手应答原文（含它自报的用户号），供验收脚本核对
+                let detail: String? = await HelperClient.shared.version()
+                print(detail ?? "❌ 助手无应答")
+                exit(detail == nil ? 1 : 0)
+            case "ping":
+                let ok = await HelperClient.shared.ping()
+                print(ok ? "✅ 助手在线，能应答" : "❌ 助手无应答（未安装，或唤起失败）")
+                exit(ok ? 0 : 1)
+            case "inject":
+                guard args.count >= 5, let serial = UInt32(args[3]),
+                      let edid = loadEDID(args[4]) else {
+                    print("用法: gen-edid helper inject <序列号> <file.bin>")
+                    exit(1)
+                }
+                let reply = await HelperClient.shared.inject(serial: serial, edid: edid.data)
+                print(reply == .ok ? "✅ 助手注入完成（目标序列号 \(serial)）"
+                                   : "❌ 助手注入失败（\(reply.rawValue)）")
+                exit(reply == .ok ? 0 : 1)
+            case "reset":
+                let reply = await HelperClient.shared.reset()
+                print(reply == .ok ? "✅ 助手已还原原始身份" : "❌ 助手还原失败（\(reply.rawValue)）")
+                exit(reply == .ok ? 0 : 1)
+            default:
+                print("未知子命令 \(args[2])")
+                exit(1)
+            }
 
         case "reset":
             print(ra_reset_edid() == 1 ? "✅ 已还原原始身份" : "❌ 还原失败")

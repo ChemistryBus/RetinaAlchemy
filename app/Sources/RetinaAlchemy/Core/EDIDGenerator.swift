@@ -91,6 +91,56 @@ enum EDIDGenerator {
         return edid
     }
 
+    // MARK: - 缺失档位（v0.5：系统本来没有的档位）
+
+    /// 生成档位时序的像素时钟上限。HDMI 2.0 单口上限即 600MHz；超过它的
+    /// 时序多数显示器根本收不到，硬发只会黑屏，所以直接不提供。
+    static let maxTierPixelClockMHz = 600.0
+
+    /// 候选档位的"界面宽度"清单（16:10 屏即 1920/1680/1600/1440/… 一线）。
+    /// 只取 1024 以上：太小的档位没人用，且未经验证。
+    static let candidateUIWidths = [1920, 1680, 1600, 1440, 1280, 1152, 1024]
+
+    /// 为"系统本来没有的档位"生成 EDID：把显示器**自己的** EDID 的首选时序
+    /// 换成目标档位的渲染缓冲尺寸，其余字节原样。系统会以它为基准重建档位表，
+    /// 目标档位（缓冲尺寸 = 这里的时序尺寸）随之出现。
+    /// 注意：这份 EDID 只有 root 身份注入才被采纳（见 ra-helper.m）。
+    static func makeCustomTierEDID(from base: EDID, tier: CustomTierRecord) -> EDID? {
+        guard tier.bufferWidth > 0, tier.bufferHeight > 0, tier.refreshRate > 1 else { return nil }
+        guard let dtd = cvtReducedBlankingDTD(hActive: tier.bufferWidth,
+                                              vActive: tier.bufferHeight,
+                                              refresh: tier.refreshRate) else { return nil }
+        let clockMHz = Double(Int(dtd[0]) | (Int(dtd[1]) << 8)) / 100
+        guard clockMHz <= maxTierPixelClockMHz else { return nil }
+        var edid = base
+        edid.setPreferredTiming(dtd)
+        guard EDID(data: edid.data) != nil, edid.isValidBaseChecksum else { return nil }
+        return edid
+    }
+
+    /// 这块屏当前可以尝试添加的档位 = 标准"界面宽度"一线里，渲染缓冲还没出现在
+    /// 系统档位表中的那些（且不超出面板原生尺寸、时序在带宽上限内）。
+    static func missingTierCandidates(panelNativeSize: (width: Int, height: Int)?,
+                                      existing: [DisplayModeInfo],
+                                      refreshRate: Double) -> [CustomTierRecord] {
+        guard let panel = panelNativeSize, panel.width > 0, panel.height > 0 else { return [] }
+        let refresh = refreshRate > 1 ? refreshRate : 60
+        var result: [CustomTierRecord] = []
+        for uiWidth in candidateUIWidths where uiWidth < panel.width {
+            let uiHeight = (uiWidth * panel.height / panel.width) & ~1   // 取偶数
+            let tier = CustomTierRecord(bufferWidth: uiWidth * 2, bufferHeight: uiHeight * 2,
+                                        refreshRate: refresh)
+            // 已有同尺寸的界面档（无论缓冲多大）就不必再添加
+            let alreadyThere = existing.contains {
+                $0.isHiDPI && [$0.pointWidth, $0.pointHeight].sorted() == [uiWidth, uiHeight].sorted()
+            }
+            if alreadyThere { continue }
+            guard makeCustomTierEDID(from: selftestSample, tier: tier) != nil else { continue }
+            result.append(tier)
+        }
+        return result
+    }
+
     /// 按爬梯顺序生成全部可用变体
     static func ladder(from base: EDID) -> [(kind: VariantKind, edid: EDID)] {
         VariantKind.allCases.compactMap { kind in
@@ -141,9 +191,14 @@ enum EDIDGenerator {
 
     // MARK: 自检（CLI selftest 用）
 
-    /// 构造一个合成的 1920×1200 EDID，验证解析与校验闭环。
-    /// （完整"从零捏造任意时序"能力留待后续版本；当前合成仅用于测试。）
-    static func selftest() -> Bool {
+    /// 合成一份合法的最小 EDID（1920×1200@75），只用来在"不接显示器"的场合
+    /// 检验某个档位的时序能否构造出来（比如候选档位的带宽筛查）。
+    static let selftestSample: EDID = {
+        var b = sampleBytes()
+        return EDID(data: Data(b))!
+    }()
+
+    private static func sampleBytes() -> [UInt8] {
         var b = [UInt8](repeating: 0x00, count: 128)
         b[0] = 0x00
         for i in 1...6 { b[i] = 0xFF }
@@ -171,7 +226,13 @@ enum EDIDGenerator {
 
         let sum: Int = b[0..<127].reduce(0) { $0 + Int($1) }
         b[127] = UInt8((256 - (sum % 256)) % 256)
+        return b
+    }
 
+    /// 构造一个合成的 1920×1200 EDID，验证解析与校验闭环。
+    /// （完整"从零捏造任意时序"能力留待后续版本；当前合成仅用于测试。）
+    static func selftest() -> Bool {
+        let b = sampleBytes()
         guard var edid = EDID(data: Data(b)) else { return false }
         guard edid.manufacturer == "XYZ",
               edid.productCode == 0x7717,

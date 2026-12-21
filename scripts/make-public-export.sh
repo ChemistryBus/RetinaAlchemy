@@ -29,6 +29,7 @@ rsync -a --delete --exclude '.git/' \
   --exclude '.private-scan-patterns' \
   --exclude 'default.profraw' \
   --exclude 'ra-bridge.plist' \
+  --exclude 'scripts/verify-helper.sh' \
   --exclude '*.profraw' \
   "$SRC/" "$DST/"
 

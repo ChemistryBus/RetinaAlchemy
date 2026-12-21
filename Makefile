@@ -1,7 +1,7 @@
 # RetinaAlchemy — 命令行实验工具 + 菜单栏应用
 # make          构建全部（CLI 工具 + 菜单栏 App）
 # make tools    只构建命令行工具
-# make app      只构建菜单栏 App（build/RetinaAlchemy.app）
+# make app      只构建菜单栏 App（build/RetinaAlchemy.app，内含后台代理与特权助手）
 # make clean    清除全部编译产物
 
 CC      = clang
@@ -33,12 +33,24 @@ GEN_EDID_SOURCES = app/Sources/RetinaAlchemy/Core/EDID.swift \
                    app/Sources/RetinaAlchemy/Core/AppSettings.swift \
                    app/Sources/RetinaAlchemy/Core/Localization.swift \
                    app/Sources/RetinaAlchemy/Core/DisplayManager.swift \
+                   app/Sources/RetinaAlchemy/Core/EDIDInjector.swift \
+                   app/Sources/RetinaAlchemy/Core/HelperClient.swift \
+                   app/Sources/RetinaAlchemy/Core/TierEngine.swift \
                    tools/gen-edid.swift
 
 $(BUILD_DIR)/gen-edid: $(GEN_EDID_SOURCES) $(BRIDGE_HEADER) tools/ra-bridge.m | $(BUILD_DIR)
 	swiftc -O -parse-as-library -import-objc-header $(BRIDGE_HEADER) \
 		tools/ra-bridge.m $(GEN_EDID_SOURCES) \
 		-framework Foundation -framework CoreGraphics -framework IOKit -o $@
+
+# ---- 特权助手（root LaunchDaemon，由 App 经管理员授权脚本安装）----
+# 注意：助手与 ra-bridge.m 同为非 ARC 代码（CF 对象手动管理），不能套用 CFLAGS
+HELPER_BIN   = $(BUILD_DIR)/RetinaAlchemyHelper
+HELPER_PLIST = $(APP_DIR)/Resources/helper-daemon.plist
+
+$(HELPER_BIN): tools/ra-helper.m tools/ra-bridge.m $(BRIDGE_HEADER) | $(BUILD_DIR)
+	$(CC) -Wall -Wextra -O2 -framework Foundation -framework IOKit -framework Security \
+		-o $@ tools/ra-bridge.m tools/ra-helper.m
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -51,17 +63,23 @@ $(APP_BIN): $(APP_SOURCES) $(BRIDGE_HEADER) tools/ra-bridge.m
 	swiftc -O -swift-version 5 -parse-as-library \
 		-import-objc-header $(BRIDGE_HEADER) \
 		$(APP_SOURCES) tools/ra-bridge.m \
-		-framework SwiftUI -framework AppKit -framework IOKit -framework CoreGraphics \
-		-o $@
+		-framework SwiftUI -framework AppKit -framework IOKit -framework CoreGraphics -o $@
 
-$(APP_BUNDLE): $(APP_BIN) $(BUILD_DIR)/gen-edid $(APP_DIR)/Resources/Info.plist $(APP_DIR)/Resources/AppIcon.icns
+$(APP_BUNDLE): $(APP_BIN) $(BUILD_DIR)/gen-edid $(HELPER_BIN) $(APP_DIR)/Resources/Info.plist $(APP_DIR)/Resources/AppIcon.icns $(HELPER_PLIST)
 	rm -rf $(APP_BUNDLE)
 	mkdir -p $(APP_BUNDLE)/Contents/MacOS $(APP_BUNDLE)/Contents/Resources
 	cp $(APP_BIN) $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME)
 	cp $(BUILD_DIR)/gen-edid $(APP_BUNDLE)/Contents/MacOS/RetinaAlchemyAgent
+	cp $(HELPER_BIN) $(APP_BUNDLE)/Contents/MacOS/RetinaAlchemyHelper
+	cp $(HELPER_PLIST) $(APP_BUNDLE)/Contents/Resources/helper-daemon.plist
 	cp $(APP_DIR)/Resources/Info.plist $(APP_BUNDLE)/Contents/Info.plist
 	cp $(APP_DIR)/Resources/AppIcon.icns $(APP_BUNDLE)/Contents/Resources/AppIcon.icns
-	codesign --force --sign - $(APP_BUNDLE)
+	# 先给两个内嵌程序正式签名（链接器留下的临时签名不够规范），再封整个包。
+	# --timestamp=none：自签名的指纹不随签署时间变化，同样的代码重编后指纹不变，
+	# 系统助手的调用白名单才不会因为一次无关的重新编译就过期（过期=要重输密码重装）
+	codesign --force --timestamp=none --sign - $(APP_BUNDLE)/Contents/MacOS/RetinaAlchemyHelper
+	codesign --force --timestamp=none --sign - $(APP_BUNDLE)/Contents/MacOS/RetinaAlchemyAgent
+	codesign --force --timestamp=none --sign - $(APP_BUNDLE)
 	@echo "✅ 已生成 $(APP_BUNDLE)（双击即可使用）"
 
 clean:

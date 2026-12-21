@@ -20,6 +20,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var brightness: [CGDirectDisplayID: Int] = [:]
     /// 后台自动解锁代理是否已安装（以 LaunchAgents 目录为准）
     @Published private(set) var agentEnabled: Bool
+    /// 特权助手是否已安装（装好后才能生成"系统本来没有的档位"）
+    @Published private(set) var helperInstalled: Bool
+    /// 各显示器当前可添加的档位（仅助手已安装时计算）
+    @Published private(set) var missingCandidates: [CGDirectDisplayID: [CustomTierRecord]] = [:]
 
     private(set) var hidpiCounts: [CGDirectDisplayID: Int] = [:]
     /// 各显示器"原生最高清档"（解锁时捕获；用于判断是否离开了原生档）
@@ -33,6 +37,7 @@ final class AppModel: ObservableObject {
     init() {
         settings = AppSettings.load()
         agentEnabled = UnlockAgent.isEnabled
+        helperInstalled = HelperManager.isInstalled
         L10n.language = settings.language ?? .system
 
         // 显示器插拔/唤醒/档位变化 → 防抖后自动值守
@@ -63,7 +68,27 @@ final class AppModel: ObservableObject {
         }
         hidpiCounts = counts
         captureTopModesIfNeeded()
+        missingCandidates = helperInstalled
+            ? Dictionary(uniqueKeysWithValues: externalDisplays.compactMap { display in
+                let tiers = TierEngine.missingTierCandidates(for: display.id)
+                return tiers.isEmpty ? nil : (display.id, tiers)
+            })
+            : [:]
         pollBrightness()
+    }
+
+    /// 用户在"添加档位"菜单里选中、等待确认的档位（非 nil = 显示确认框）。
+    /// 直接 swiftc 编译用不了 @State 宏，界面状态统一放在这里。
+    @Published var pendingTier: (displayID: CGDirectDisplayID, tier: CustomTierRecord)?
+
+    /// 某显示器用户添加过的"系统本来没有的档位"
+    func customTier(for display: DisplayUnit) -> CustomTierRecord? {
+        settings.customTiers?[DisplayManager.identityKey(for: display.id)]
+    }
+
+    /// 添加过的档位此刻是否在系统档位表里（重启/重插后系统会忘了它）
+    func customTierActive(_ tier: CustomTierRecord, for display: DisplayUnit) -> Bool {
+        DisplayManager.allModes(for: display.id).contains { tier.matches($0) }
     }
 
     /// 首次见到某显示器解锁状态时，记下它的原生最高清档（像素面积最大者）。
@@ -155,11 +180,23 @@ final class AppModel: ObservableObject {
         refresh()
         syncPreferencesToReality()
         applyRememberedBrightness()
-        // 塌缩状态提示：HiDPI 档位在，但用户记住的档位不在表里
-        //（离开原生档后档位表重建所致）——如实告知，重插即愈
-        for display in externalDisplays where hidpiCounts[display.id] ?? 0 > 0 {
+        for display in externalDisplays where (hidpiCounts[display.id] ?? 0) > 0 {
+            let modes = DisplayManager.allModes(for: display.id)
+            // 缺失档位提示：用户添加过的档位不在表里（重启/重插后系统忘了它）。
+            // 助手已装则由下面的自动值守恢复，不必提示。
+            if let tier = customTier(for: display), !modes.contains(where: { tier.matches($0) }) {
+                if !helperInstalled {
+                    let name = tier.label(portrait: display.current.pointHeight > display.current.pointWidth)
+                    message = L10n.tr(
+                        "档位 \(name) 是你添加的，重启后需要「系统助手」来恢复——在下方设置里勾选（输一次开机密码）。",
+                        "Mode \(name) was added by you and needs the “System helper” after a restart — tick it in Settings (one password prompt).")
+                }
+                break
+            }
+            // 塌缩状态提示：HiDPI 档位在，但用户记住的档位不在表里
+            //（离开原生档后档位表重建所致）——如实告知，重插即愈
             if let pref = preference(for: display),
-               !DisplayManager.hidpiModes(for: display.id).contains(where: { $0.matches(pref.asDisplayModeInfo) }) {
+               !modes.contains(where: { $0.matches(pref.asDisplayModeInfo) }) {
                 message = L10n.tr(
                     "你记住的档位暂不在系统档位表中（macOS 重建了档位表）。重新插拔一次视频线即可恢复，届时会自动应用。",
                     "Your remembered mode isn't in the system mode table right now (macOS rebuilt it). Re-plug the cable once to restore — it will be applied automatically.")
@@ -167,22 +204,63 @@ final class AppModel: ObservableObject {
             }
         }
         guard settings.autoUnlock, !busy else { return }
-        // 找第一块还没解锁的外接屏。
+        // 找还没解锁的屏，或有缺失档位等着恢复的屏。
         // 唤醒/重协商防抖：刚唤醒时档位表会短暂残缺（<10 档），单次读数会
         // 误判"未解锁"→ 注入 → 落回默认档（2026-12-05 睡眠改档事故根因）。
-        // 因此 3 秒后复检，仍处锁定态才注入。
-        let hasLockedDisplay = externalDisplays.contains(where: { (hidpiCounts[$0.id] ?? 0) == 0 })
-        if hasLockedDisplay {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                guard !Task.isCancelled, !self.busy else { return }
-                self.refresh()
-                guard let stillLocked = self.externalDisplays.first(where: {
-                    (self.hidpiCounts[$0.id] ?? 0) == 0
-                }) else { return }
-                self.autoUnlock(stillLocked)
+        // 因此 3 秒后复检，状态没变才动手。
+        guard hasWork() else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled, !self.busy else { return }
+            self.refresh()
+            guard self.hasWork() else { return }
+            self.autoMaintain()
+        }
+    }
+
+    /// 当前是否有屏需要处理：未解锁的，或有缺失档位待恢复（助手已装）
+    private func hasWork() -> Bool {
+        if externalDisplays.contains(where: { (hidpiCounts[$0.id] ?? 0) == 0 }) {
+            return true
+        }
+        guard helperInstalled else { return false }
+        return externalDisplays.contains {
+            TierEngine.customTierPending(displayID: $0.id, settings: settings)
+        }
+    }
+
+    /// 自动值守：解锁 → 恢复缺失档位 → 回档（引擎统一处理，结果程序核对）
+    private func autoMaintain() {
+        let pendingTier = externalDisplays.contains {
+            TierEngine.customTierPending(displayID: $0.id, settings: settings)
+        }
+        runTask(named: pendingTier
+            ? L10n.tr("正在恢复你添加的档位（屏幕可能黑一下，约 10 秒）…",
+                      "Restoring your added mode (the screen may blink for ~10 s)…")
+            : L10n.tr("检测到未解锁的外接屏，正在自动解锁 HiDPI…",
+                      "Unlocked display detected — enabling HiDPI automatically…")) {
+            try await self.performMaintain()
+        } completion: { result in
+            switch result {
+            case .success(let messages):
+                if let last = messages.last { self.message = last }
+            case .failure(let error):
+                self.message = "❌ \(error.localizedDescription)"
             }
         }
+    }
+
+    /// 跑一遍值守引擎，并把被引擎改动的设置落盘
+    private func performMaintain() async throws -> [String] {
+        var updated = settings
+        let result = await TierEngine.maintain(settings: &updated,
+                                               helperAvailable: helperInstalled)
+        if result.settingsChanged {
+            settings = updated
+            AppSettings.save(settings)
+        }
+        helperInstalled = HelperManager.isInstalled
+        return result.messages
     }
 
     /// 记忆同步：用户在系统设置里手动换档时，我们的记忆会过时并与用户选择
@@ -192,7 +270,10 @@ final class AppModel: ObservableObject {
         guard !busy else { return }
         var changed = false
         for display in externalDisplays {
-            guard (hidpiCounts[display.id] ?? 0) >= 10 else { continue }   // 未解锁/塌缩不动
+            guard (hidpiCounts[display.id] ?? 0) >= TierEngine.minUnlockedCount else { continue }   // 未解锁/塌缩不动
+            // 用户添加的档位暂时不在表里（等助手恢复）：此刻的"现实"不是用户的
+            // 本意，不能拿它覆盖记忆——否则重启一次就把想用的档位忘了
+            if let tier = customTier(for: display), !customTierActive(tier, for: display) { continue }
             let current = display.current
             guard current.isHiDPI else { continue }
             let key = DisplayManager.identityKey(for: display.id)
@@ -204,116 +285,14 @@ final class AppModel: ObservableObject {
         if changed { AppSettings.save(settings) }
     }
 
-    /// 自动解锁：EDID 爬梯（原始 → 变体），恢复记住的档位
-    private func autoUnlock(_ display: DisplayUnit) {
-        runTask(named: L10n.tr("检测到未解锁的外接屏，正在自动解锁 HiDPI…",
-                               "Unlocked display detected — enabling HiDPI automatically…")) {
-            try await self.performUnlock(for: display)
-        } completion: { result in
-            switch result {
-            case .success(let detail):
-                self.message = detail
-            case .failure(let error):
-                self.message = "❌ \(L10n.tr("自动解锁失败", "Auto-enable failed")): \(error.localizedDescription)"
-            }
-        }
-    }
-
-    /// 把每块已记住偏好的显示器恢复到记住的档位
-    private func restorePreferredModes() async {
-        for display in DisplayManager.externalDisplays() {
-            let key = DisplayManager.identityKey(for: display.id)
-            guard let record = settings.displayPreferences[key] else { continue }
-            let target = record.asDisplayModeInfo
-            if display.current.matches(target) { continue }   // 已经在目标档位
-            // 目标档不在表中（如 DCP 尚未重建完）就跳过，下次重连再试
-            guard DisplayManager.hidpiModes(for: display.id).contains(where: { $0.matches(target) })
-            else { continue }
-            _ = DisplayManager.switchTo(target, on: display.id, permanent: false)
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            refresh()
-        }
-    }
-
-    // MARK: 解锁核心（手动与自动共用）
-
-    /// 外接屏当前的 HiDPI 档位总数（0 = 未解锁）
-    private func currentExternalHidpiCount() -> Int {
-        DisplayManager.externalDisplays().first
-            .map { DisplayManager.hidpiModeCount(for: $0.id) } ?? 0
-    }
-
-    /// 解锁爬梯：备份 → 依次注入 EDID 变体（优先上一次成功的）→
-    /// 每步等待重新协商并统计 HiDPI 档位 → 成功即恢复偏好。
-    /// 防退化要点：每次注入后双采样档位数（3s 与 4.5s），避免把
-    /// "协商尚未完成"误判为"变体失败"而滑向更差的变体。
-    /// 返回给用户看的成功消息。
-    private func performUnlock(for display: DisplayUnit) async throws -> String {
-        let baseData = try EDIDInjector.copyEDID(for: display.id)
-        _ = try? EDIDInjector.backup(baseData)   // 备份失败不阻塞
-        guard let base = EDID(data: baseData) else {
-            throw EDIDInjector.InjectorError.cannotReadEDID
-        }
-
-        // 爬梯顺序：优先上一次成功的变体，其余按默认顺序
-        var kinds = EDIDGenerator.VariantKind.allCases
-        let key = DisplayManager.identityKey(for: display.id)
-        if let last = settings.edidVariants?[key],
-           let kind = EDIDGenerator.VariantKind(rawValue: last),
-           let idx = kinds.firstIndex(of: kind) {
-            kinds.remove(at: idx)
-            kinds.insert(kind, at: 0)
-        }
-
-        for kind in kinds {
-            guard let variant = EDIDGenerator.make(kind, from: base) else { continue }
-            // 定点注入：只动这一块屏（多屏正确性）
-            try EDIDInjector.inject(variant.data, for: display.id)
-            // 原始 EDID 给更长的协商确认窗口，防止把"还没协商完"
-            // 误判为"原始 EDID 失败"而滑向档位更少的变体
-            guard await sampleCountAfterRenegotiation(generous: kind == .original,
-                                                      on: display.id) > 0 else { continue }
-
-            // 记住有效变体，供下次直击
-            if settings.edidVariants == nil { settings.edidVariants = [:] }
-            settings.edidVariants?[key] = kind.rawValue
-            AppSettings.save(settings)
-            await restorePreferredModes()
-            if kind == .original {
-                return L10n.tr("✅ HiDPI 已解锁（注入显示器自身 EDID）。",
-                               "✅ HiDPI enabled (display's own EDID injected).")
-            }
-            return L10n.tr("✅ HiDPI 已解锁（使用\(kind.displayName)）。",
-                           "✅ HiDPI enabled (via \(kind.displayName)).")
-        }
-        throw UnlockError.allVariantsFailed
-    }
-
-    /// 注入后等待重新协商并采样目标屏的 HiDPI 档位数（取最大值）。
-    /// generous = 原始 EDID 用长窗口（3s/5s/2s 三次采样，共约 10 秒）
-    private func sampleCountAfterRenegotiation(generous: Bool = false,
-                                               on displayID: CGDirectDisplayID) async -> Int {
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        refresh()
-        var best = hidpiCounts[displayID] ?? 0
-        let waits: [UInt64] = generous ? [5_000_000_000, 2_000_000_000] : [1_500_000_000]
-        for wait in waits {
-            guard best == 0 else { break }
-            try? await Task.sleep(nanoseconds: wait)
-            refresh()
-            best = max(best, hidpiCounts[displayID] ?? 0)
-        }
-        return best
-    }
-
     /// 手动解锁按钮
     func unlockHiDPI(for display: DisplayUnit) {
         runTask(named: L10n.tr("正在解锁 HiDPI…", "Enabling HiDPI…")) {
-            try await self.performUnlock(for: display)
+            try await self.performMaintain()
         } completion: { result in
             switch result {
-            case .success(let detail):
-                self.message = detail
+            case .success(let messages):
+                if let last = messages.last { self.message = last }
             case .failure(let error):
                 self.message = "❌ \(error.localizedDescription)"
             }
@@ -324,6 +303,8 @@ final class AppModel: ObservableObject {
     func restoreIdentity() {
         runTask(named: L10n.tr("正在还原显示器身份…", "Restoring original display identity…")) {
             try EDIDInjector.resetAll()
+            // 缺失档位是助手（root）注入的，还原也请它做一遍，两套都还原才干净
+            if self.helperInstalled { _ = await HelperClient.shared.reset() }
             try await Task.sleep(nanoseconds: 1_200_000_000)
         } completion: { result in
             switch result {
@@ -414,6 +395,94 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: 缺失档位（系统本来没有的档位）
+
+    /// 添加一个系统没有的档位：记下来 → 请助手注入 → 核对出现 → 切过去并记住
+    func addCustomTier(_ tier: CustomTierRecord, for display: DisplayUnit) {
+        let key = DisplayManager.identityKey(for: display.id)
+        let serial = UInt32(CGDisplaySerialNumber(display.id))
+        if settings.customTiers == nil { settings.customTiers = [:] }
+        settings.customTiers?[key] = tier
+        AppSettings.save(settings)
+        let name = tier.label(portrait: display.current.pointHeight > display.current.pointWidth)
+        runTask(named: L10n.tr("正在添加档位 \(name)（屏幕会黑一下，约 10 秒）…",
+                               "Adding mode \(name) (the screen will blink for ~10 s)…")) {
+            try await self.performMaintain()
+        } completion: { result in
+            if case .success(let messages) = result, let last = messages.last {
+                self.message = last
+            }
+            // 档位已出现且用户没撤销 → 切过去。另起任务：等本轮值守收尾
+            //（busy 复位）后再切，否则会被"上一步还在处理"挡住
+            Task { @MainActor in
+                guard self.settings.customTiers?[key] != nil,
+                      let id = DisplayManager.displayID(forSerial: serial),
+                      let mode = DisplayManager.allModes(for: id).first(where: { tier.matches($0) }),
+                      let unit = self.displays.first(where: { $0.id == id })
+                else { return }
+                self.apply(mode: mode, on: unit)
+            }
+        }
+    }
+
+    /// 移除一个添加过的档位（重新插线/重启后档位表回到系统默认）
+    func removeCustomTier(for display: DisplayUnit) {
+        let key = DisplayManager.identityKey(for: display.id)
+        guard let tier = settings.customTiers?[key] else { return }
+        settings.customTiers?[key] = nil
+        // 记住的正是这一档：连带清掉记忆，免得留下一个再也回不去的目标
+        if let pref = settings.displayPreferences[key],
+           [pref.pixelWidth, pref.pixelHeight].sorted() == [tier.bufferWidth, tier.bufferHeight].sorted() {
+            settings.displayPreferences[key] = nil
+        }
+        AppSettings.save(settings)
+        refresh()
+        message = L10n.tr(
+            "已移除档位 \(tier.label(portrait: false))。重新插拔视频线或重启后，档位表回到系统默认。",
+            "Removed mode \(tier.label(portrait: false)). Re-plug the cable or restart to return to the system's default mode table.")
+    }
+
+    // MARK: 系统助手（代为注入，生成系统没有的档位）
+
+    /// 安装/移除系统助手。会弹系统密码框——密码交给 macOS，我们不接触。
+    func setHelper(_ on: Bool) {
+        guard !busy else { return }
+        busy = true
+        message = on
+            ? L10n.tr("请在系统弹出的窗口里输入开机密码（只此一次）…",
+                      "Enter your password in the system dialog (one time only)…")
+            : L10n.tr("请在系统弹出的窗口里输入开机密码（用于移除系统助手）…",
+                      "Enter your password in the system dialog (to remove the helper)…")
+        Task {
+            defer { busy = false }
+            do {
+                if on {
+                    try await HelperManager.install()
+                    // 助手装好后顺带装后台代理：重启后不用打开 App 也能自动恢复档位
+                    if !UnlockAgent.isEnabled { try UnlockAgent.install() }
+                    agentEnabled = UnlockAgent.isEnabled
+                } else {
+                    try await HelperManager.uninstall()
+                }
+                helperInstalled = HelperManager.isInstalled
+                message = on
+                    ? L10n.tr("✅ 系统助手已安装：可以添加系统没有的档位了，重启/重插后自动恢复。",
+                              "✅ System helper installed: modes the system lacks can now be added, and are restored after restart/re-plug.")
+                    : L10n.tr("已移除系统助手（后台代理保留，普通的自动解锁不受影响）。",
+                              "System helper removed (the background agent stays; regular auto-enable is unaffected).")
+                refresh()
+                // 另起任务：等本轮收尾（busy 复位）后再开始值守
+                if on, hasWork() { Task { @MainActor in self.autoMaintain() } }
+            } catch {
+                helperInstalled = HelperManager.isInstalled
+                message = on
+                    ? L10n.tr("系统助手没有装上（已取消或被系统拒绝）。其他功能照常，只是暂时无法添加系统没有的档位。",
+                              "The system helper wasn't installed (cancelled or refused). Everything else still works; adding modes the system lacks is unavailable for now.")
+                    : "❌ \(L10n.tr("移除系统助手失败", "Removing the helper failed")): \(error.localizedDescription)"
+            }
+        }
+    }
+
     // MARK: 自检并修复（程序化检测，不靠人眼）
 
     /// 逐台外接屏体检：连接/解锁/当前档 HiDPI/原生顶档在表。
@@ -423,12 +492,8 @@ final class AppModel: ObservableObject {
             var lines = try await self.auditPass()
             if lines.contains(where: { $0.hasPrefix("⚠️") || $0.hasPrefix("❌") }) {
                 lines.append(L10n.tr("—— 发现问题，自动修复中…", "—— Issues found, repairing…"))
-                // 逐台定点修复所有锁定屏
-                self.refresh()
-                for display in self.externalDisplays
-                where (self.hidpiCounts[display.id] ?? 0) == 0 {
-                    _ = try await self.performUnlock(for: display)
-                }
+                // 解锁 → 恢复缺失档位 → 回档（引擎统一处理）
+                _ = try await self.performMaintain()
                 lines = try await self.auditPass()
                 lines.append(L10n.tr("—— 修复完成", "—— Repair finished"))
             }
@@ -453,7 +518,7 @@ final class AppModel: ObservableObject {
         var lines: [String] = []
         for display in externalDisplays {
             let count = hidpiCounts[display.id] ?? 0
-            if count < 10 {
+            if count < TierEngine.minUnlockedCount {
                 lines.append("❌ \(L10n.tr("未解锁", "Locked")): \(display.roleDescription)（\(count) 档）")
                 continue
             }
@@ -527,15 +592,5 @@ private enum SwitchError: LocalizedError {
             return L10n.tr("系统接受了切换，但画面未确认落位，已保持原档。",
                            "System accepted the switch but the new mode wasn't confirmed; original mode kept.")
         }
-    }
-}
-
-/// 解锁失败
-private enum UnlockError: LocalizedError {
-    case allVariantsFailed
-
-    var errorDescription: String? {
-        L10n.tr("尝试了全部 EDID 变体仍无法解锁——这台显示器可能暂不支持自动解锁。",
-                "Tried every EDID variant without success — this display may not be supported yet.")
     }
 }

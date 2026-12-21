@@ -27,6 +27,27 @@ struct PreferredModeRecord: Codable, Hashable {
     }
 }
 
+/// 用户添加的"系统本来没有的档位"（如 LG 便携屏的 2000×3200）。
+/// 系统自己不会生成它，靠特权助手注入生成；记下来是为了重启/重插后自动恢复。
+struct CustomTierRecord: Codable, Hashable {
+    /// 渲染缓冲尺寸，按面板原生方向（EDID 的横向）记录
+    var bufferWidth: Int
+    var bufferHeight: Int
+    var refreshRate: Double
+
+    /// 与一个系统档位是否是同一档（横竖屏通用：两边都按"大边×小边"比）
+    func matches(_ mode: DisplayModeInfo) -> Bool {
+        [bufferWidth, bufferHeight].sorted() == [mode.pixelWidth, mode.pixelHeight].sorted()
+            && abs(refreshRate - mode.refreshRate) < 0.5
+    }
+
+    /// 菜单里实际出现的写法 = 界面实际大小（缓冲的一半；竖屏时宽高对调）
+    func label(portrait: Bool) -> String {
+        let w = bufferWidth / 2, h = bufferHeight / 2
+        return portrait ? "\(h)×\(w)" : "\(w)×\(h)"
+    }
+}
+
 struct AppSettings: Codable {
     /// 自动解锁新接入的未解锁外接屏（默认开，产品核心承诺）
     var autoUnlock = true
@@ -42,6 +63,8 @@ struct AppSettings: Codable {
     var displayPreferences: [String: PreferredModeRecord] = [:]
     /// 按显示器身份记住的"哪种 EDID 变体解锁成功"，键为 identityKey
     var edidVariants: [String: String]?
+    /// 按显示器身份记住的"系统本来没有的档位"，键为 identityKey（v0.5）
+    var customTiers: [String: CustomTierRecord]?
 
     static var fileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory,
