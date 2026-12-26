@@ -15,7 +15,7 @@ struct MenuContentView: View {
     @ObservedObject var model: AppModel
 
     private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.1"
     }
 
     var body: some View {
@@ -220,8 +220,7 @@ private struct ExternalDisplayCard: View {
     /// HiDPI 档位数（0 = 还没解锁）
     private var hidpiCount: Int { model.hidpiCounts[display.id] ?? 0 }
 
-    /// 档位菜单的数据：按**界面实际大小的宽×高字典序**从高到低排列（第一列数字
-    /// 严格单调下降），最高到面板原生；超出面板的档不列（见 DisplayManager.menuModes）
+    /// 档位菜单的数据，规则见 DisplayManager.menuModes（与 SwitchResX 清单一致）
     private var hidpiGroups: [[DisplayModeInfo]] {
         groupByResolution(DisplayManager.menuModes(for: display.id))
     }
@@ -237,7 +236,7 @@ private struct ExternalDisplayCard: View {
         var current: [DisplayModeInfo] = []
         var currentKey = ""
         for m in modes {
-            let key = "\(m.pointWidth).\(m.pointHeight)"
+            let key = "\(m.pointWidth).\(m.pointHeight).\(m.isHiDPI)"
             if key != currentKey {
                 if !current.isEmpty { groups.append(current) }
                 current = [m]
@@ -413,10 +412,14 @@ private struct ExternalDisplayCard: View {
             model.apply(mode: mode, on: display)
         } label: {
             // HiDPI 档常规展示；1x 档（开启显示所有分辨率时出现）带模糊标注
+            // 与 SwitchResX 一致：HiDPI（Retina）档带标记，普通档不带
             if mode.id == display.current.id {
-                Label(mode.menuLabel, systemImage: "checkmark")
+                Label(mode.isHiDPI ? "\(mode.menuLabel)  HiDPI" : mode.menuLabel, systemImage: "checkmark")
+            } else if mode.isHiDPI {
+                Text("\(mode.menuLabel)  HiDPI")
             } else {
                 Text(mode.menuLabel)
+                    .foregroundStyle(.secondary)
             }
         }
     }

@@ -9,7 +9,7 @@
 **Enable true native HiDPI for all external displays on Apple Silicon Macs**
 
 <p>No blur · No sudo · No SIP tweaks · Zero residue · Free & open source · Bilingual UI</p>
-<p><strong>v0.5.0 — system helper for modes the OS lacks · menu shows actual resolutions</strong></p>
+<p><strong>v0.5.1 — mode list follows the same rules as SwitchResX · more reliable restore at startup · system helper</strong></p>
 
 <p>
   <a href="https://github.com/ChemistryBus/RetinaAlchemy/releases"><img src="https://img.shields.io/github/v/release/ChemistryBus/RetinaAlchemy?color=blue&cacheSeconds=300" alt="release"></a>
@@ -35,9 +35,13 @@ Not a virtual display, not mirroring, and it never touches system files. It hand
 ## Features
 
 - **One-click HiDPI unlock**: EDID backed up automatically before injection; revert = one button or a reboot, zero residue
-- **Background auto-pilot**: unlocks and restores your remembered mode at boot, cable re-plug and wake (user-level LaunchAgent, no root)
+- **Background auto-pilot**: unlocks and restores your remembered mode at boot, cable re-plug and wake (user-level LaunchAgent, no root);
+  modes you added are retried patiently while the system is still building its mode list, and **your settings are never discarded**
 - **Per-display mode memory**: remembers your chosen mode keyed by display serial number; multi-monitor setups never interfere
-- **Menu = actual resolutions**: every number is the real desktop size; the list stops at the panel's native resolution
+- **Menu = actual resolutions**: every number is the real desktop size (what it "looks like"), following the same
+  rules as SwitchResX's list — HiDPI (Retina) modes carry a “HiDPI” tag and plain modes are listed too; the list
+  stops at the largest resolution the display can show (e.g. 3840×2160 for a 2K panel with a 4K input);
+  several refresh rates of one size are grouped in a submenu
 - **System helper (optional)**: creates HiDPI modes the system doesn't offer (e.g. HiDPI 1600×1000 on a 1920×1200 panel) —
   one password prompt to install, never resident, fully removed when unticked
 - **External display brightness**: VESA DDC/CI standard (USB-C / DisplayPort displays), slider control + auto-restore on wake

@@ -1,6 +1,25 @@
 import Foundation
 import CoreGraphics
 
+/// App 与后台代理共用的运行记录（排查"开机后没恢复"看这里）
+enum RAAppLog {
+    static var fileURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/RetinaAlchemy.log")
+    }
+    static func log(_ text: String) {
+        let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .medium)
+        let line = "\(stamp) [\(ProcessInfo.processInfo.processName)] \(text)\n"
+        let url = fileURL
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(line.utf8))
+        } else {
+            try? line.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+}
+
 // MARK: - 值守引擎（App 与后台代理共用同一套流程）
 //
 // 负责让每块外接屏落到"用户想要的状态"，分三层，逐层递进：
@@ -48,6 +67,14 @@ enum TierEngine {
             let serial = UInt32(CGDisplaySerialNumber(display.id))
 
             // ① 解锁
+            let hidpiNow = DisplayManager.hidpiModeCount(for: display.id)
+            if let pref = settings.displayPreferences[key] {
+                let tierText = settings.customTiers?[key].map { "\($0.bufferWidth)x\($0.bufferHeight)" } ?? "无"
+                let prefText = "\(pref.pointWidth)x\(pref.pointHeight)/\(pref.pixelWidth)x\(pref.pixelHeight)"
+                RAAppLog.log("值守：serial=\(serial) HiDPI 档位数=\(hidpiNow) 记住的档位=\(prefText) 自定义档位=\(tierText)")
+            } else {
+                RAAppLog.log("值守：serial=\(serial) HiDPI 档位数=\(hidpiNow) 记住的档位=无")
+            }
             if DisplayManager.hidpiModeCount(for: display.id) == 0 {
                 let outcome = await unlock(displayID: display.id)
                 if let kind = outcome.kind {
@@ -66,13 +93,10 @@ enum TierEngine {
             guard !DisplayManager.allModes(for: currentID).contains(where: { tier.matches($0) })
             else { continue }
             guard helperAvailable else { continue }
+            // 注意：无论结果如何都**不删**用户添加的档位记录。旧版在"档位没及时出现"时
+            // 把记录撤掉，导致开机后用户设置丢失（2026-12-26 实测），已彻底去掉。
             let tierOutcome = await applyCustomTier(tier, displayID: currentID, serial: serial)
             result.messages.append(tierOutcome.message)
-            if tierOutcome.failed {
-                // 这个档位这块屏做不出来 → 撤掉记录，免得每次插线都白试一遍
-                settings.customTiers?[key] = nil
-                result.settingsChanged = true
-            }
         }
 
         // ③ 回档
@@ -174,9 +198,11 @@ enum TierEngine {
         case .ok:
             break
         case .rejected:
-            return TierOutcome(message: "❌ " + L10n.tr(
-                "系统助手拒绝了这次请求（\(name)）。",
-                "The helper rejected this request (\(name))."), failed: true)
+            // 多半是 App 更新过、助手的调用白名单过期。绝不能因此删用户的档位记录。
+            RAAppLog.log("缺失档位 \(name)：助手拒绝（白名单过期或请求不合法），保留记录")
+            return TierOutcome(message: L10n.tr(
+                "档位 \(name) 暂时恢复不了：App 更新后需要在设置里把「系统助手」关掉再打开一次（会要一次开机密码）。你的设置已保留。",
+                "Mode \(name) couldn't be restored: after an app update, untick and re-tick “System helper” in Settings (one password prompt). Your setting is kept."))
         case .failed, .unreachable:
             // 多半是助手没在岗/显示器正在重协商：不算失败，下次再试
             return TierOutcome(message: L10n.tr(
@@ -184,20 +210,32 @@ enum TierEngine {
                 "Mode \(name) wasn't restored this time — will retry later."), failed: false)
         }
 
-        // 注入后档位表要重建，等它稳定并核对目标档位确实出现
-        for delay in [3.0, 3.0, 4.0] {
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        // 注入后系统要重建档位表。开机头几分钟系统正忙，重建可能要几十秒
+        //（2026-12-26 实测：开机后注入成功，10 秒内档位没出现，旧逻辑据此把用户
+        // 添加的档位记录删了——这是错的）。所以：最多等 90 秒，中途每 30 秒补注一次；
+        // 仍没出现也**不删记录**，下次显示器事件再来。
+        RAAppLog.log("缺失档位 \(name)：助手注入成功，等待系统重建档位表（serial=\(serial)）")
+        var reinjectCount = 0
+        for elapsed in stride(from: 3, through: 90, by: 3) {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
             if let id = DisplayManager.displayID(forSerial: serial),
                DisplayManager.allModes(for: id).contains(where: { tier.matches($0) }) {
+                RAAppLog.log("缺失档位 \(name)：已出现（用时约 \(elapsed) 秒）")
                 return TierOutcome(message: "✅ " + L10n.tr(
-                    "已恢复缺失档位 \(name)。",
-                    "Restored the added mode \(name)."))
+                    "已恢复缺失档位 \(name)。", "Restored the added mode \(name)."))
+            }
+            if elapsed == 30 || elapsed == 60 {
+                reinjectCount += 1
+                let again = await HelperClient.shared.inject(serial: serial, edid: custom.data)
+                RAAppLog.log("缺失档位 \(name)：\(elapsed) 秒仍未出现，补注一次 → \(again.rawValue)")
+                if again == .rejected { break }
             }
         }
-        return TierOutcome(message: "❌ " + L10n.tr(
-            "系统没有生成档位 \(name)——已撤掉这个档位，重新插拔视频线后回到原状。",
-            "The system didn't create mode \(name) — it has been withdrawn; re-plug the cable to return to the previous state."),
-            failed: true)
+        RAAppLog.log("缺失档位 \(name)：90 秒内未出现（补注 \(reinjectCount) 次），保留记录待重试")
+        return TierOutcome(message: L10n.tr(
+            "档位 \(name) 这次没有及时出现（系统还没把档位表建好），已保留你的设置，稍后会再试。",
+            "Mode \(name) didn't appear in time (the system is still rebuilding its mode list). Your setting is kept and it will be retried."),
+            failed: false)
     }
 
     // MARK: ③ 回档
