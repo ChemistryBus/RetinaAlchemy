@@ -52,22 +52,11 @@ Not a virtual display, not mirroring, and it never touches system files. It hand
 
 ## Install
 
-**Option 1: download (recommended)**
+Requires an **Apple Silicon Mac** (Intel is not supported — see FAQ) and macOS 13+.
 
-Grab `RetinaAlchemy-0.4.0.dmg` from the [Releases page](../../releases) and drag the app into your Applications folder.
+Grab the latest `RetinaAlchemy-x.y.z.dmg` from the [Releases page](../../releases) and drag the app into your Applications folder.
 
 > If macOS says the developer can't be verified on first launch: right-click the app → Open (only needed once).
-
-**Option 2: build from source**
-
-Requires an **Apple Silicon Mac** (Intel is not supported — see FAQ), macOS 13+ and Xcode Command Line Tools:
-
-```bash
-git clone https://github.com/ChemistryBus/RetinaAlchemy.git
-cd RetinaAlchemy
-make          # menu bar app + full CLI toolkit, output in build/
-open build/RetinaAlchemy.app
-```
 
 ## 30-second start
 
@@ -78,14 +67,70 @@ open build/RetinaAlchemy.app
 
 **Undo everything**: press "Restore original display identity" in the panel, or just reboot. Uninstall = untick “System helper” and “Background auto-enable” (one password prompt; the helper files are deleted) + delete the app + `~/Library/Application Support/RetinaAlchemy/`.
 
-## How it works (plain-language version)
+## How it works
 
 1. macOS decides whether a display "deserves" HiDPI based on the **EDID** — the identity card the monitor reports at power-on
 2. On Apple Silicon, display negotiation is handled by the **DCP coprocessor** — the old trick of dropping EDID override files into system folders is completely dead there (hence this app is Apple Silicon-only; on Intel Macs the classic EDID-override route still works).
 3. RetinaAlchemy calls IOKit's `IOAVServiceSetVirtualEDIDMode` to hand the system a "virtual identity" (the display's own original data), and macOS unlocks every HiDPI mode — rendered through the **native pipeline**
 4. The injection lives only in memory — which is why **automatic re-injection at login** is one of this tool's core features
 
-## Honest engineering notes (pitfalls we hit, all handled)
+```
+[Without RetinaAlchemy: a non-4K panel]
+
+  Display
+    │  reports its EDID (1920×1200, "I'm a plain panel")
+    ▼
+  DCP (the display coprocessor on Apple Silicon)
+    │
+    ▼
+  macOS: 1x modes only → enlarged text looks blurry
+
+[With RetinaAlchemy]
+
+  Display
+    │  reports its EDID
+    ▼
+  RetinaAlchemy ── hands over a "virtual EDID" (the display's own original data) ──┐
+    │                                                                           │
+    │                                                                           ▼
+    │                                                            DCP now treats it as a HiDPI panel
+    │                                                                           │
+    ▼                                                                           ▼
+  remembers the mode you pick                                       macOS: every HiDPI mode is offered
+                                                                                │
+                                                                                ▼
+                                                            drawn at 2× pixels, then scaled to the panel
+                                                            (the same rendering pipeline as a Retina built-in display)
+
+  Note: the injection lives in memory only and is gone after a restart —
+        so RetinaAlchemy redoes it automatically at login and on re-plug.
+```
+
+For modes the system does not offer, one extra step goes through the system helper:
+
+```
+[For a mode the system does not offer]
+
+  You click "Add a mode the system lacks" in the menu
+    │
+    ▼
+  RetinaAlchemy builds an EDID with a modified preferred timing
+    │
+    ▼
+  System helper (runs as administrator; woken on demand, never resident)
+    │  submits it as root
+    │  note: the system ignores the same request from a normal user process
+    ▼
+  macOS rebuilds its mode list and the new mode appears
+    │
+    ▼
+  RetinaAlchemy verifies the mode is really there → switches to it and remembers it
+    │
+    ▼
+  restored automatically after a restart / re-plug
+```
+
+## Technical limitations
 
 - macOS hides HiDPI modes by default; enumerating them requires the `kCGDisplayShowDuplicateLowResolutionModes` option
 - A few seconds after you leave the "native top mode", macOS rebuilds the mode table — the app tells you and restores your choice automatically

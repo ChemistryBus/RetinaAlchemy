@@ -51,22 +51,11 @@
 
 ## 安装
 
-**方式一：下载（推荐）**
+需要 **Apple Silicon Mac**（Intel 不支持，见 FAQ）和 macOS 13+。
 
-前往 [Releases 页面](../../releases) 下载 `RetinaAlchemy-0.4.0.dmg`，打开后把 App 拖进「应用程序」文件夹。
+前往 [Releases 页面](../../releases) 下载最新版的 `RetinaAlchemy-x.y.z.dmg`，打开后把 App 拖进「应用程序」文件夹。
 
 > 首次打开若提示"无法验证开发者"：右键点击 App → 打开（仅需一次）。
-
-**方式二：从源码构建**
-
-需要 **Apple Silicon Mac**（Intel 不支持，见 FAQ）、macOS 13+ 和 Xcode Command Line Tools：
-
-```bash
-git clone https://github.com/ChemistryBus/RetinaAlchemy.git
-cd RetinaAlchemy
-make          # 菜单栏 App + 全套命令行工具，输出在 build/
-open build/RetinaAlchemy.app
-```
 
 ## 30 秒开始
 
@@ -78,14 +67,70 @@ open build/RetinaAlchemy.app
 
 **还原一切**：面板点「还原显示器原始身份」，或直接重启。卸载 = 取消勾选「系统助手」与「后台自动解锁」（会弹一次密码，助手文件随之删除）+ 删 App + 删 `~/Library/Application Support/RetinaAlchemy/`。
 
-## 技术原理（讲人话版）
+## 技术原理
 
 1. macOS 判断"这块屏配不配 HiDPI"，依据是显示器开机自报的 **EDID**（显示器的身份证）
 2. Apple Silicon 的显示协商由 **DCP 协处理器**负责——往系统目录放 EDID override 文件的老办法在这里完全失效（本应用因此仅支持 Apple Silicon；Intel Mac 无 DCP，传统 EDID override 方案在那里依然有效）。
 3. RetinaAlchemy 用 IOKit 的 `IOAVServiceSetVirtualEDIDMode` 递交"虚拟身份证"（显示器自己的原始数据），macOS 即解锁全部 HiDPI 档位，**渲染走原生管线**
 4. 注入只存在于内存——所以**开机自动重注入**是本工具的核心功能之一
 
-## 诚实的技术边界（我们踩过的坑，均已妥善处理）
+```
+【不装 RetinaAlchemy：非 4K 屏】
+
+  显示器
+    │  上报 EDID（1920×1200，"我是普通屏"）
+    ▼
+  DCP（Apple Silicon 的显示协处理器）
+    │
+    ▼
+  macOS：只给 1x 档位 → 字放大就是模糊
+
+【装了 RetinaAlchemy】
+
+  显示器
+    │  上报 EDID
+    ▼
+  RetinaAlchemy 递交"虚拟 EDID"（内容 = 显示器自己的原始数据）
+    │
+    ▼
+  DCP 重新把这块屏识别为"高分屏"
+    │
+    ▼
+  macOS：给出全部 HiDPI 档位（以及你添加的档位）
+    │
+    ▼
+  按 2 倍像素绘制，再缩放到面板
+  （与 Retina 内建屏同一条渲染管线 → 字大且清晰）
+
+  注：注入只存在于内存，重启即失效 —— 所以 RetinaAlchemy 会在开机、插线后自动重做，
+      并把你记住的档位恢复回来
+```
+
+想要系统本来不提供的档位时，多走一步系统助手：
+
+```
+【想要系统本来不提供的档位】
+
+  你在菜单里点"添加系统没有的档位"
+    │
+    ▼
+  RetinaAlchemy 生成一份"改过首选时序"的 EDID
+    │
+    ▼
+  系统助手（管理员身份；按需唤起，不常驻）
+    │  以 root 身份递交
+    │  注：普通身份递交同样的内容会被系统无视
+    ▼
+  macOS 重建档位表，新档位出现
+    │
+    ▼
+  RetinaAlchemy 核对档位确实出现 → 切过去并记住
+    │
+    ▼
+  重启 / 重插后自动恢复
+```
+
+## 技术边界
 
 - macOS 默认隐藏 HiDPI 档位，枚举必须带 `kCGDisplayShowDuplicateLowResolutionModes` 选项
 - 离开"原生最高清档"数秒后，macOS 会重建档位表——应用会提示并自动恢复你的选择
